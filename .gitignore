@@ -1,8 +1,11 @@
 __pycache__/
 *.pyc
-backend/data/
-backend/uploads/
+*.pyo
+*.pyd
 .vscode/
 *.db
-*.pyc
-__pycache__/
+backend/data/
+backend/uploads/
+Historias de prueba/
+data/*.txt
+.env
