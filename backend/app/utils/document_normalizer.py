@@ -16,7 +16,9 @@ def normalize_raw_document(raw_text: str) -> Tuple[str, Dict[str, Any]]:
     # Reparar cortes de línea accidentales de antiword (ej. RMN de C\nCervical, PESS de mm\nSuperiores)
     text = re.sub(r"([-\u2013]?\s*RMN\s+de\s+C\.?)\s*\n\s*", r"\1. ", text, flags=re.IGNORECASE)
     text = re.sub(r"([-\u2013]?\s*PESS\s+de\s+mm\.?)\s*\n\s*", r"\1. ", text, flags=re.IGNORECASE)
-    text = re.sub(r"(\bcolesterol\s+total:\s*222mg/dl[^\n]*)\s*\n\s*", r"\1 ", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\bGd\.?)\s*\n\s*", r"\1 ", text, flags=re.IGNORECASE)
+    # Reparar cortes de línea en resultados analíticos y unidades de laboratorio
+    text = re.sub(r"(\b\d+[\.,]?\d*\s*(?:mg/dl|grs?[./]*dl|g/dl|mm|miliseg|mui|ui)\.?)\s*\n\s*(?=[a-z+↑↓(])", r"\1 ", text, flags=re.IGNORECASE)
     
     # 2. Reparar líneas cortadas por antiword
     lines = text.split("\n")
@@ -78,16 +80,24 @@ def _extract_cabecera_administrativa(text: str) -> Dict[str, Any]:
             data["obra_social"] = clean_os
 
     # Nº Afiliado
-    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?\s*([\w\d\/\-]+)", header_text, re.IGNORECASE)
+    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?\s*([^\n\r]+)", header_text, re.IGNORECASE)
     if m_af:
-        data["nro_afiliado"] = m_af.group(1).strip()
+        raw_af = m_af.group(1).strip()
+        clean_af = re.split(r"(?i)\s+(?:tel[eé]fono|tel|celular|cel|direcci[oó]n|dni|f\.?\s*nac|plan|cobertura|edad)\b", raw_af)[0].strip()
+        clean_af = re.sub(r"^[\s:.\-_]+|[\s:.\-_]+$", "", clean_af)
+        clean_af = re.sub(r"\s+", " ", clean_af)
+        if clean_af and not re.match(r"^[-_.\s]+$", clean_af) and not re.match(r"^(?:no\s+posee|sin\s+n[uú]mero)$", clean_af, re.IGNORECASE):
+            data["nro_afiliado"] = clean_af
 
     # Paciente / Nombre
-    m_nom = re.search(r"(?:paciente|apellido\s*y\s*nombre|nombre)\s*[:\.]?\s*([^\n\r]+)", header_text, re.IGNORECASE)
+    m_nom = re.search(r"(?:paciente|nombre\s*(?:y\s*)?apellido|apellido\s*(?:y\s*)?nombre|nombre)\s*[:\.]?\s*([^\n\r]+)", header_text, re.IGNORECASE)
     if m_nom:
         raw_nom = m_nom.group(1).strip()
         clean_nom = re.split(r"(?i)\s+(?:tel|dni|obra|afiliado|fecha|nacimiento|direcci[oó]n)", raw_nom)[0].strip()
+        clean_nom = re.sub(r"^(?:y\s+)?(?:apellido|nombre)\s*[:\.]?\s*", "", clean_nom, flags=re.IGNORECASE).strip()
         clean_nom = re.sub(r"[\s\.,\-_:]+$", "", clean_nom).strip()
+        clean_nom = re.sub(r"\s+,", ",", clean_nom)
+        clean_nom = re.sub(r",\s*", ", ", clean_nom)
         if len(clean_nom) > 2:
             data["nombre"] = clean_nom
 
@@ -100,7 +110,7 @@ def _extirpar_cabecera(text: str) -> str:
     
     sec_triggers = [
         r"s[ií]?ntomas", r"motivo de consulta", r"enfermedad actual", r"anamnesis",
-        r"antecedentes", r"agrupaci[oó]?n", r"examen", r"estudios", r"diagn[oó]?stico",
+        r"antecedentes?", r"agrupaci[oó]?n", r"examen", r"estudios", r"diagn[oó]?stico",
         r"comentarios?", r"tratamiento", r"evoluci[oó]?n"
     ]
     pattern = r"^\s*(?:[\d\.\-]*)\s*(?:" + "|".join(sec_triggers) + r")\s*[:\.]?"
