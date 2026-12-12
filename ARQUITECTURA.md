@@ -75,13 +75,22 @@ erDiagram
 
 ## 3. Arquitectura Backend (FastAPI)
 
-El backend implementa una Clean Architecture modular:
+El backend implementa una arquitectura modular por capas con tolerancia a fallos:
 
-- **API Routers**: Exposición de endpoints RESTful para pacientes, historias clínicas, procesamiento de archivos y reportes.
-- **Schemas Pydantic**: Validación estricta en tiempo de ejecución tanto para peticiones como para respuestas.
-- **Service Layer**: Lógica de negocio, deduplicación y consolidación de antecedentes.
-- **Parsing & NLP Engine**: Algoritmos de segmentación léxica, expresiones regulares compiladas y diccionarios terminológicos neurológicos.
-- **Persistencia**: Almacenamiento estructurado en JSON de alto rendimiento, optimizado para portabilidad y bajo consumo de recursos sin dependencia de servidores SQL externos en despliegues ligeros.
+- **API Routers (`app/api/`)**: Exposición de endpoints RESTful para pacientes, historias clínicas, importaciones individuales/por lote, reportes y perfiles médicos.
+- **Service Layer (`app/services/`)**: Lógica de negocio (`patient_service.py`, `report_service.py`, `profile_service.py`, `feedback_analyzer.py`, `eval_service.py`) y abstracción de persistencia (`storage_service.py`).
+- **Parsing & NLP Engine (`nlp_service.py`, `app/utils/`)**: Pipeline en capas (Capa 0 de extracción física con `pdfplumber`/`python-docx`/`antiword`, Capa 0.5 de normalización documental y aislamiento de cabecera en `document_normalizer.py`, y Capa 1 determinista con expresiones regulares compiladas y diccionario neurológico; soporte opcional de Ollama local `qwen2.5:3b` desactivado por defecto).
+- **Persistencia Híbrida (PostgreSQL + `JSONB` con Fallback JSON)**:
+  - **Modo Principal (SQL Híbrido — `app/db/`)**: Cuando `DATABASE_URL` apunta a PostgreSQL (`postgres:15`) y la base está accesible, utiliza **SQLAlchemy** con un modelo híbrido:
+    - **Columnas relacionales fijas** para integridad referencial, llaves únicas e índices rápidos (`pacientes.id` = `clean_dni`, `historias_clinicas.paciente_id` FK con `ON DELETE CASCADE`, `dedup_key` `UNIQUE`, `estado`, `fecha_consulta`).
+    - **Columnas `JSONB` (con índices `GIN`)** para almacenar `borrador`, `validada`, `extra_payload` y `payload` de jobs. Esto permite que el extractor NLP evolucione y agregue campos nuevos sin requerir migraciones rígidas (`ALTER TABLE`) ni romper historias previas.
+  - **Modo Fallback Offline (`./backend/data/`)**: Si `DATABASE_URL` no está definido o PostgreSQL no responde, `storage_service.py` opera automáticamente sobre archivos `.json` locales (`./data/pacientes/`, `./data/historias/`, `./data/jobs/`), manteniendo el sistema 100% operativo en entornos sin Docker/SQL.
+  - **Archivos físicos**: Los `.doc`, `.docx` y `.pdf` originales se conservan en `./backend/uploads/` y la base guarda únicamente la referencia (`nombre_archivo`).
+
+### ¿Por qué PostgreSQL + `JSONB` en NeuroSoft?
+1. **Integridad clínica y ACID**: Garantiza transacciones seguras en validaciones concurrentes, borrado en cascada de historias al eliminar un paciente y deduplicación atómica (`UNIQUE dedup_key`).
+2. **Consultas rápidas sin escaneo de disco**: Evita recorrer todos los archivos `.json` con `os.listdir()` al listar historias, chequear duplicados o generar estadísticas globales.
+3. **Flexibilidad ante la heterogeneidad del NLP**: `JSONB` absorbe variaciones estructurales y nuevos campos clínicos extraídos sin frenar el desarrollo del extractor.
 
 ---
 
@@ -110,3 +119,35 @@ flowchart LR
   - Gestión integral y ficha detallada de pacientes.
   - Visualizador y editor de historias clínicas procesadas.
   - Generador de reportes estadísticos y gráficos de progresión de patologías.
+
+---
+
+## 6. Endpoints de la API Backend
+
+| Módulo | Método y Ruta | Descripción |
+| :--- | :--- | :--- |
+| **Estado** | `GET /` y `GET /health` | Verifica estado del servidor y reporta `persistence_mode` (`postgresql_jsonb` o `json_files_fallback`). |
+| **Importaciones** | `POST /importaciones/historias` | Sube un `.doc`/`.docx`/`.pdf`, ejecuta NLP, hace *upsert* del paciente, valida `dedup_key` (`409` si existe) y guarda borrador `pendiente_validacion`. |
+| **Importaciones** | `POST /importaciones/lote` | Recibe múltiples archivos o `.zip` y procesa el lote en segundo plano (`BackgroundTasks`), devolviendo un `job_id`. |
+| **Importaciones** | `GET /importaciones/job/{job_id}` | Consulta progreso y resultados (`processed`, `successful`, `failed`, `errors`) de un job. |
+| **Historias** | `GET /historias` | Lista el resumen de historias clínicas. |
+| **Historias** | `POST /historias` | Crea una historia clínica manualmente. |
+| **Historias** | `GET /historias/{id_historia}` | Obtiene la historia clínica completa. |
+| **Historias** | `GET /historias/{id_historia}/borrador` | Obtiene `borrador` y `validada` para la pantalla de revisión. |
+| **Historias** | `PATCH /historias/{id_historia}/validacion` | Guarda datos corregidos como `validada`, cambia estado y registra feedback del médico. |
+| **Historias** | `POST /historias/validacion-masiva` | Aprueba en lote todas las historias pendientes usando su borrador. |
+| **Historias** | `GET /historias/{id_historia}/archivo` | Descarga el documento original almacenado en `./uploads/`. |
+| **Historias** | `DELETE /historias/{id_historia}` | Elimina una historia y su archivo físico asociado. |
+| **Historias** | `DELETE /historias` | Reinicia el sistema eliminando historias, pacientes, jobs y uploads. |
+| **Pacientes** | `GET /pacientes` | Lista todos los pacientes maestros. |
+| **Pacientes** | `GET /pacientes/{id_paciente}` | Obtiene el detalle de un paciente por ID (`clean_dni`). |
+| **Pacientes** | `POST /pacientes` | Registra un paciente manualmente. |
+| **Pacientes** | `PUT /pacientes/{id_paciente}` | Actualiza los datos de un paciente. |
+| **Pacientes** | `DELETE /pacientes/{id_paciente}` | Eliminación en cascada del paciente y todas sus historias asociadas. |
+| **Reportes** | `GET /reportes/general` | Calcula estadísticas globales de cohorte (NEDA-3, ARR, BOC, RMN, uso de DMT). |
+| **Médicos** | `GET /medicos/{medico_id}/perfil` | Obtiene el perfil activo de reglas del médico. |
+| **Médicos** | `GET /medicos/{medico_id}/feedback` | Devuelve eventos crudos de correcciones registradas al validar. |
+| **Médicos** | `GET /medicos/{medico_id}/sugerencias` | Genera reporte de sugerencias de reglas (solo lectura). |
+| **Médicos** | `POST /medicos/{medico_id}/sugerencias/aprobar` | Aprueba una sugerencia y versiona el perfil activo. |
+| **Médicos** | `GET /medicos/{medico_id}/historial` | Auditoría de cambios del perfil médico. |
+| **Médicos** | `POST /medicos/{medico_id}/evaluar` | Evaluación A/B (sin perfil vs. con perfil activo) sobre un documento. |

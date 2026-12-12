@@ -468,7 +468,6 @@ export default function ImportarHistoriasPage() {
                   <Progress value={globalProgress} className="h-2" />
                   <div className="text-[10px] text-muted-foreground flex justify-between">
                     <span>Completado: {globalProgress}%</span>
-                    <span>Modo Lote (Gratuito)</span>
                   </div>
                 </CardContent>
               </Card>

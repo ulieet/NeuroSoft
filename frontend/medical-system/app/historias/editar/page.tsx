@@ -481,7 +481,6 @@ function PaginaEditarHistoria() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="nivelCriticidad">Nivel de Criticidad</Label>
                     <Select value={formData.nivelCriticidad} onValueChange={(v) => handleSelectChange("nivelCriticidad", v)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>

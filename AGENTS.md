@@ -23,11 +23,13 @@ graph TD
     SubGraph_Backend -->|Guardado Físico| Uploads_Dir[(Directorio ./uploads)]
 ```
 
-### 1.1. Persistencia y Almacenamiento
-* **Backend**: Persiste los registros directamente en archivos JSON estructurados en el sistema de archivos del servidor (`./backend/data/pacientes/` y `./backend/data/historias/`). Los archivos originales de las historias clínicas se almacenan en `./backend/uploads/`.
-* **Diferencias Críticas con los READMEs**: 
-  1. El archivo `docker-compose.yml`, los comentarios del código, `requirements.txt` (que incluye `sqlalchemy`) y sobre todo el archivo `backend/README-Back.md` mencionan el uso de una base de datos relacional SQLite (`neurosoft.db`), modelos SQLAlchemy en `app/models/models.py` y scripts de migración (`migrar_db.py`, `factory.py`, `limpiar_db.py`). **Ninguno de estos archivos ni directorios de base de datos relacional existe en el repositorio real. La persistencia es puramente basada en archivos JSON**.
-  2. El archivo `backend/README-Back.md` menciona el uso de `pywin32` en Windows para leer archivos `.doc` antiguos. Sin embargo, el código real de la aplicación en [extract_text.py](file:///home/ulieet/Documentos/paginasweb/NeuroSoft/backend/app/utils/extract_text.py) ejecuta la herramienta Unix `antiword` mediante la biblioteca estándar `subprocess`, manejando manualmente la decodificación para evitar fallos.
+### 1.1. Persistencia y Almacenamiento (Modo Híbrido: PostgreSQL + JSONB / Fallback JSON)
+* **Backend**: Implementa una capa de almacenamiento híbrida en [storage_service.py](file:///C:/Users/Ulises/Documents/paginas%20web/NeuroSoft/backend/app/services/storage_service.py) y [app/db/](file:///C:/Users/Ulises/Documents/paginas%20web/NeuroSoft/backend/app/db):
+  * **PostgreSQL + `JSONB` (cuando `DATABASE_URL` está configurado y activo)**: Combina columnas relacionales (`pacientes.id` = `clean_dni`, `historias_clinicas.paciente_id` FK con `ON DELETE CASCADE`, `dedup_key` `UNIQUE`) con columnas `JSONB` indexadas con `GIN` para `borrador`, `validada` y `payload` de jobs.
+  * **Fallback a archivos JSON locales (cuando `DATABASE_URL` no está definido o la DB está offline)**: Persiste automáticamente en `./backend/data/pacientes/`, `./backend/data/historias/` y `./backend/data/jobs/`.
+  * **Archivos originales**: Los `.doc`, `.docx` y `.pdf` subidos se almacenan en `./backend/uploads/`.
+* **Diferencia con el lector `.doc`**: 
+  * Aunque documentación histórica mencionó `pywin32` en Windows, el código real en [extract_text.py](file:///C:/Users/Ulises/Documents/paginas%20web/NeuroSoft/backend/app/utils/extract_text.py) ejecuta `antiword` mediante `subprocess`, manejando manualmente la decodificación para evitar fallos.
 
 ### 1.2. Arquitectura de Integración Híbrida (Dual-Mode / Fallback)
 El frontend implementa una arquitectura altamente tolerante a fallos de red:
@@ -163,7 +165,7 @@ Para agregar un nuevo campo (por ejemplo, la presión arterial del paciente) o u
 
 Cuando trabajes en este repositorio, sigue estrictamente las siguientes directrices para evitar regresiones de código y roturas del flujo del negocio:
 
-1. **NO asumas base de datos SQL**: Cualquier lógica que intente conectarse, migrar o hacer consultas a través de SQLAlchemy o SQLite fallará en el flujo real de producción. Usa manipulación directa de archivos mediante `json.load`/`json.dump` en las carpetas adecuadas.
+1. **Usa siempre `storage_service` para persistencia**: No accedas directamente a SQL ni hagas `open()`/`json.load()`/`os.listdir()` directo sobre `./data/pacientes`, `./data/historias` o `./data/jobs` desde nuevos endpoints o servicios; delegá en [storage_service.py](file:///C:/Users/Ulises/Documents/paginas%20web/NeuroSoft/backend/app/services/storage_service.py) para respetar tanto PostgreSQL (`JSONB`) como el fallback a JSON local. Si agregás campos nuevos al borrador NLP, mantené las claves base intactas para no romper los índices relacionales ni el frontend.
 2. **Mantén la Normalización del DNI**: El sistema unifica pacientes e historias usando el DNI numérico sin caracteres especiales. Cualquier consulta o inserción debe limpiar el DNI usando:
    ```python
    clean_dni = "".join(filter(str.isdigit, str(dni)))

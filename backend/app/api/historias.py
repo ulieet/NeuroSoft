@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Body
 import os
-import json
+import shutil
 import uuid
 from typing import List, Dict, Any
-from fastapi.responses import FileResponse 
+from fastapi.responses import FileResponse
+from app.services import profile_service, storage_service
 
 DATA_DIR = "./data/historias"
 UPLOAD_DIR = "./uploads"  
@@ -11,17 +12,13 @@ UPLOAD_DIR = "./uploads"
 router = APIRouter()
 
 def _load_historia(id_historia: str) -> Dict[str, Any]:
-    path = os.path.join(DATA_DIR, f"{id_historia}.json")
-    if not os.path.exists(path):
+    historia = storage_service.get_historia(id_historia, data_dir=DATA_DIR)
+    if not historia:
         raise HTTPException(status_code=404, detail="Historia no encontrada")
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return historia
 
 def _save_historia(historia: Dict[str, Any]):
-    os.makedirs(DATA_DIR, exist_ok=True)
-    path = os.path.join(DATA_DIR, f"{historia['id']}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(historia, f, ensure_ascii=False, indent=2)
+    storage_service.save_historia(historia, data_dir=DATA_DIR)
 
 @router.post("/historias", summary="Crear nueva historia clínica manual")
 def crear_historia(historia: Dict[str, Any] = Body(...)):
@@ -39,38 +36,30 @@ def crear_historia(historia: Dict[str, Any] = Body(...)):
 
 @router.get("/historias", summary="Listar historias clínicas")
 def listar_historias():
-    if not os.path.exists(DATA_DIR):
-        return {"total": 0, "items": []}
-
     items: List[Dict[str, Any]] = []
-    for fname in os.listdir(DATA_DIR):
-        if not fname.endswith(".json"):
+    for h in storage_service.list_all_historias(data_dir=DATA_DIR):
+        try:
+            data_source = h.get("validada") or h.get("borrador") or {}
+            enf = data_source.get("enfermedad", {})
+            paciente = data_source.get("paciente", {})
+            consulta = data_source.get("consulta", {})
+
+            paciente_final = paciente if paciente else h.get("paciente_snapshot", {})
+            diagnostico_final = enf.get("diagnostico") if enf.get("diagnostico") else h.get("diagnostico")
+            forma_final = enf.get("forma") if enf.get("forma") else h.get("formaEvolutiva")
+            fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
+
+            items.append({
+                "id": h.get("id"),
+                "estado": h.get("estado", "pendiente"),
+                "nivel_criticidad": h.get("nivel_criticidad", "medio"),
+                "paciente": paciente_final,
+                "diagnostico": diagnostico_final,
+                "forma": forma_final,
+                "fecha_consulta": fecha_final,
+            })
+        except Exception:
             continue
-        with open(os.path.join(DATA_DIR, fname), "r", encoding="utf-8") as f:
-            try:
-                h = json.load(f)
-
-                data_source = h.get("validada") or h.get("borrador") or {}
-                enf = data_source.get("enfermedad", {})
-                paciente = data_source.get("paciente", {})
-                consulta = data_source.get("consulta", {})
-                
-                paciente_final = paciente if paciente else h.get("paciente_snapshot", {})
-                diagnostico_final = enf.get("diagnostico") if enf.get("diagnostico") else h.get("diagnostico")
-                forma_final = enf.get("forma") if enf.get("forma") else h.get("formaEvolutiva")
-                fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
-
-                items.append({
-                    "id": h.get("id"),
-                    "estado": h.get("estado", "pendiente"),
-                    "nivel_criticidad": h.get("nivel_criticidad", "medio"),
-                    "paciente": paciente_final,
-                    "diagnostico": diagnostico_final,
-                    "forma": forma_final,
-                    "fecha_consulta": fecha_final,
-                })
-            except:
-                continue
 
     return {
         "total": len(items),
@@ -132,8 +121,6 @@ def obtener_historia_completa(id_historia: str):
     h = _load_historia(id_historia)
     return h
 
-from app.services import profile_service
-
 @router.patch("/historias/{id_historia}/validacion", summary="Validar historia individual")
 def validar_historia(id_historia: str, historia_validada: Dict[str, Any]):
     h = _load_historia(id_historia)
@@ -154,15 +141,11 @@ def validar_historia(id_historia: str, historia_validada: Dict[str, Any]):
 
 @router.delete("/historias/{id_historia}", summary="Eliminar una historia clínica permanentemente")
 def eliminar_historia(id_historia: str):
-    json_path = os.path.join(DATA_DIR, f"{id_historia}.json")
-    
-    if not os.path.exists(json_path):
-        raise HTTPException(status_code=404, detail="Historia no encontrada")
-    
     try:
-        with open(json_path, "r", encoding="utf-8") as f:
-            historia = json.load(f)
-        
+        historia = storage_service.delete_historia(id_historia, data_dir=DATA_DIR)
+        if not historia:
+            raise HTTPException(status_code=404, detail="Historia no encontrada")
+
         # Intentar borrar archivo adjunto si existe
         try:
             borrador = historia.get("borrador", {})
@@ -176,29 +159,21 @@ def eliminar_historia(id_historia: str):
         except Exception:
             pass
 
-        os.remove(json_path)
         return {"mensaje": "Historia eliminada correctamente", "id": id_historia}
-        
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al eliminar la historia: {str(e)}")
 
 @router.delete("/historias", summary="Eliminar todas las historias clínicas y reiniciar el sistema")
 def eliminar_todas_las_historias():
-    import shutil
-    
-    # 1. Borrar todas las historias clínicas (.json)
-    if os.path.exists(DATA_DIR):
-        for fname in os.listdir(DATA_DIR):
-            fpath = os.path.join(DATA_DIR, fname)
-            try:
-                if os.path.isfile(fpath):
-                    os.remove(fpath)
-                elif os.path.isdir(fpath):
-                    shutil.rmtree(fpath)
-            except Exception as e:
-                print(f"Error eliminando {fpath}: {e}")
-                
-    # 2. Borrar todos los archivos subidos (uploads)
+    PACIENTES_DIR = "./data/pacientes"
+    JOBS_DIR = "./data/jobs"
+
+    storage_service.clear_historias(data_dir=DATA_DIR)
+    storage_service.clear_pacientes(pacientes_dir=PACIENTES_DIR)
+    storage_service.clear_jobs(jobs_dir=JOBS_DIR)
+
     if os.path.exists(UPLOAD_DIR):
         for fname in os.listdir(UPLOAD_DIR):
             fpath = os.path.join(UPLOAD_DIR, fname)
@@ -209,58 +184,29 @@ def eliminar_todas_las_historias():
                     shutil.rmtree(fpath)
             except Exception as e:
                 print(f"Error eliminando {fpath}: {e}")
-                
-    # 3. Borrar todos los pacientes (.json)
-    PACIENTES_DIR = "./data/pacientes"
-    if os.path.exists(PACIENTES_DIR):
-        for fname in os.listdir(PACIENTES_DIR):
-            fpath = os.path.join(PACIENTES_DIR, fname)
-            try:
-                if os.path.isfile(fpath):
-                    os.remove(fpath)
-            except Exception as e:
-                print(f"Error eliminando {fpath}: {e}")
-                
-    # 4. Borrar todos los jobs de importación
-    JOBS_DIR = "./data/jobs"
-    if os.path.exists(JOBS_DIR):
-        for fname in os.listdir(JOBS_DIR):
-            fpath = os.path.join(JOBS_DIR, fname)
-            try:
-                if os.path.isfile(fpath):
-                    os.remove(fpath)
-            except Exception as e:
-                print(f"Error eliminando {fpath}: {e}")
-                
+
     return {"mensaje": "Todas las historias clínicas, pacientes y subidas fueron eliminadas correctamente."}
 
 @router.post("/historias/validacion-masiva", summary="Aprobar todos los pendientes")
 def validar_todas_las_historias():
-    if not os.path.exists(DATA_DIR):
-        return {"procesadas": 0, "mensaje": "No hay directorio"}
+    historias = storage_service.list_all_historias(data_dir=DATA_DIR)
+    if not historias:
+        return {"procesadas": 0, "mensaje": "No hay historias pendientes"}
 
     count = 0
-    for fname in os.listdir(DATA_DIR):
-        if not fname.endswith(".json"):
-            continue
-        
-        path = os.path.join(DATA_DIR, fname)
-        with open(path, "r", encoding="utf-8") as f:
-            h = json.load(f)
-        
+    for h in historias:
         if h.get("estado") != "validada":
             borrador = h.get("borrador")
-            if not borrador: 
-                h["validada"] = h.copy() 
+            if not borrador:
+                h["validada"] = h.copy()
             else:
                 h["validada"] = borrador
-            
+
             h["estado"] = "validada"
             if "nivel_criticidad" not in h:
                 h["nivel_criticidad"] = "medio"
-            
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(h, f, ensure_ascii=False, indent=2)
+
+            _save_historia(h)
             count += 1
 
     return {"procesadas": count, "mensaje": "Validación masiva completada"}

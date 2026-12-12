@@ -1,4 +1,22 @@
 services:
+  db:
+    image: postgres:15
+    container_name: neurosoft_db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: neuroclinic
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d neuroclinic"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   backend:
     build: ./backend
     container_name: neurosoft_backend
@@ -8,7 +26,10 @@ services:
       - ./backend:/app
       - /app/venv
     environment:
-      - DATABASE_URL=sqlite:///./neurosoft.db
+      - DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/neuroclinic
+    depends_on:
+      db:
+        condition: service_healthy
     restart: always
 
   frontend:
@@ -21,3 +42,6 @@ services:
     depends_on:
       - backend
     restart: always
+
+volumes:
+  postgres_data:

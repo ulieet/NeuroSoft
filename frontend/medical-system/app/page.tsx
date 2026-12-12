@@ -46,7 +46,7 @@ export default async function Dashboard() {
           <CardHeader>
             <CardTitle className="text-2xl font-bold text-[#003e66]">Gestión NeuroSoft</CardTitle>
             <CardDescription className="text-base text-slate-600">
-              Procesamiento de historias clínicas y extracción de datos con IA.
+              Procesamiento de historias clínicas y extracción de datos.
             </CardDescription>
           </CardHeader>
           <CardContent>

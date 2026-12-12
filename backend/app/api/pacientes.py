@@ -1,8 +1,6 @@
 from fastapi import APIRouter, HTTPException
-from typing import List, Dict, Any
-import os
-import json
-from app.services import patient_service
+from typing import Dict, Any
+from app.services import patient_service, storage_service
 
 router = APIRouter()
 
@@ -29,22 +27,11 @@ def eliminar_paciente(id_paciente: str):
     if not paciente:
         raise HTTPException(status_code=404, detail="Paciente no encontrado")
     
-    dni_objetivo = paciente.get("dni")
+    dni_objetivo = paciente.get("dni") or paciente.get("id")
 
     if dni_objetivo:
         try:
-            if os.path.exists(PATH_HISTORIAS):
-                archivos = os.listdir(PATH_HISTORIAS)
-                for archivo in archivos:
-                    if archivo.endswith(".json"):
-                        ruta_h = os.path.join(PATH_HISTORIAS, archivo)
-                        with open(ruta_h, "r", encoding="utf-8") as f_h:
-                            historia_raw = json.load(f_h)
-                            h_info = historia_raw.get("validada") or historia_raw.get("borrador") or {}
-                            dni_en_historia = h_info.get("paciente", {}).get("dni")
-                            
-                            if str(dni_en_historia) == str(dni_objetivo):
-                                os.remove(ruta_h)
+            storage_service.delete_historias_by_dni(dni_objetivo, data_dir=PATH_HISTORIAS)
         except Exception as e:
             print(f"Error al limpiar historias en cascada: {e}")
 

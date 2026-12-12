@@ -9,7 +9,7 @@ import hashlib
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 
-from app.services import nlp_service, patient_service 
+from app.services import nlp_service, patient_service, storage_service
 
 router = APIRouter()
 
@@ -45,12 +45,9 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(JOBS_DIR, exist_ok=True)
 
-    job_status_path = os.path.join(JOBS_DIR, f"{job_id}.json")
-    
     def save_job_status(status_dict):
         try:
-            with open(job_status_path, "w", encoding="utf-8") as f:
-                json.dump(status_dict, f, ensure_ascii=False, indent=2)
+            storage_service.save_job_status(status_dict, jobs_dir=JOBS_DIR)
         except Exception as e:
             print(f"[JOB LOG {job_id}] Error escribiendo estado del job: {e}")
             
@@ -148,22 +145,14 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                     print(f"[JOB LOG {job_id}] Paciente maestro actualizado/creado.")
                     
                 dedup_key = build_dedup_key(borrador)
-                
-                is_dup = False
-                for fname in os.listdir(DATA_DIR):
-                    if not fname.endswith(".json"):
-                        continue
-                    try:
-                        with open(os.path.join(DATA_DIR, fname), "r", encoding="utf-8") as f:
-                            h_existente = json.load(f)
-                            if h_existente.get("dedup_key") == dedup_key:
-                                is_dup = True
-                                break
-                    except:
-                        continue
-                        
+                is_dup = storage_service.exists_dedup_key(dedup_key, data_dir=DATA_DIR)
+
                 if is_dup:
                     print(f"[JOB LOG {job_id}] Documento omitido por ser duplicado exacto.")
+                    try:
+                        os.remove(perm_path)
+                    except Exception:
+                        pass
                     job_state["processed"] += 1
                     job_state["failed"] += 1
                     job_state["errors"].append({
@@ -172,7 +161,7 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                     })
                     save_job_status(job_state)
                     continue
-                    
+
                 historia = {
                     "id": ts + "_" + random_suffix,
                     "estado": "pendiente_validacion",
@@ -180,11 +169,9 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                     "borrador": borrador,
                     "validada": None
                 }
-                
-                historia_path = os.path.join(DATA_DIR, f"{historia['id']}.json")
-                with open(historia_path, "w", encoding="utf-8") as f:
-                    json.dump(historia, f, ensure_ascii=False, indent=2)
-                print(f"[JOB LOG {job_id}] Historia clínica persistida en {historia_path}")
+
+                storage_service.save_historia(historia, data_dir=DATA_DIR)
+                print(f"[JOB LOG {job_id}] Historia clínica persistida (ID: {historia['id']})")
                     
                 summary = {
                     "paciente": borrador.get("paciente", {}).get("nombre") or "No detectado",
@@ -258,20 +245,12 @@ async def importar_historia(
 
     dedup_key = build_dedup_key(borrador)
 
-    for fname in os.listdir(DATA_DIR):
-        if not fname.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(DATA_DIR, fname), "r", encoding="utf-8") as f:
-                h_existente = json.load(f)
-                if h_existente.get("dedup_key") == dedup_key:
-                    os.remove(file_path)
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Este documento exacto ya fue importado previamente."
-                    )
-        except json.JSONDecodeError:
-            continue
+    if storage_service.exists_dedup_key(dedup_key, data_dir=DATA_DIR):
+        os.remove(file_path)
+        raise HTTPException(
+            status_code=409,
+            detail="Este documento exacto ya fue importado previamente."
+        )
 
     historia = {
         "id": ts + "_" + random_suffix,
@@ -281,9 +260,7 @@ async def importar_historia(
         "validada": None
     }
 
-    historia_path = os.path.join(DATA_DIR, f"{historia['id']}.json")
-    with open(historia_path, "w", encoding="utf-8") as f:
-        json.dump(historia, f, ensure_ascii=False, indent=2)
+    storage_service.save_historia(historia, data_dir=DATA_DIR)
 
     return {
         "id_importacion": historia["id"],
@@ -326,9 +303,7 @@ async def importar_lote(
         "errors": []
     }
     
-    job_status_path = os.path.join(JOBS_DIR, f"{job_id}.json")
-    with open(job_status_path, "w", encoding="utf-8") as f:
-        json.dump(initial_status, f, ensure_ascii=False, indent=2)
+    storage_service.save_job_status(initial_status, jobs_dir=JOBS_DIR)
         
     background_tasks.add_task(procesar_job_lote_bg, job_id, job_dir, files_metadata)
     
@@ -341,12 +316,11 @@ async def importar_lote(
 
 @router.get("/importaciones/job/{job_id}", summary="Obtener Estado de un Job de Importación")
 async def obtener_estado_job(job_id: str):
-    job_status_path = os.path.join(JOBS_DIR, f"{job_id}.json")
-    if not os.path.exists(job_status_path):
-        raise HTTPException(status_code=404, detail="Job no encontrado.")
-        
     try:
-        with open(job_status_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        job_status = storage_service.get_job_status(job_id, jobs_dir=JOBS_DIR)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al leer el estado del job: {str(e)}")
+
+    if not job_status:
+        raise HTTPException(status_code=404, detail="Job no encontrado.")
+    return job_status

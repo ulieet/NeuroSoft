@@ -531,7 +531,6 @@ function PaginaDetalleHistoria() {
               <CardHeader><CardTitle className="flex items-center gap-2"><Stethoscope className="h-5 w-5" />Consulta</CardTitle></CardHeader>
               <CardContent className="space-y-4">
                 <div><p className="text-sm font-medium text-muted-foreground">Estado</p>{getEstadoBadge(historia.estado)}</div>
-                <div><p className="text-sm font-medium text-muted-foreground">Nivel Criticidad</p>{getCriticidadBadge(historia.nivelCriticidad)}</div>
               </CardContent>
             </Card>
 
