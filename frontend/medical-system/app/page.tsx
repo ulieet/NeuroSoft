@@ -44,7 +44,7 @@ export default async function Dashboard() {
             <Upload size={120} />
           </div>
           <CardHeader>
-            <CardTitle className="text-2xl font-bold text-[#003e66]">Gestión NeuroSoft</CardTitle>
+            <CardTitle className="text-2xl font-bold text-[#003e66]">Gestión NeuroDatAR</CardTitle>
             <CardDescription className="text-base text-slate-600">
               Procesamiento de historias clínicas y extracción de datos.
             </CardDescription>

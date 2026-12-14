@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { MedicalLayout } from "@/components/medical-layout"
+import { BASE_URL } from "@/lib/api-historias"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { 
@@ -20,6 +21,7 @@ type FormaTerapiaEntry = { forma: string; alta_eficacia: number; moderada: numbe
 interface GeneralReportData {
   resumen_general: {
     total_pacientes: number;
+    pacientes_em?: number;
     historias_registradas: number;
     promedio_edad_diagnostico: number;
     promedio_edad_actual: number;
@@ -28,7 +30,7 @@ interface GeneralReportData {
   kpis_em: {
     pacientes_neda3: number;
     arr_promedio: number;
-    tiempo_a_edss_6_0_promedio: number;
+    tiempo_a_edss_6_0_promedio: number | null;
     porcentaje_boc_positivas: number;
   };
   discapacidad_y_progression: {
@@ -60,7 +62,7 @@ export default function ReportesPage() {
     const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
-      const res = await fetch("http://localhost:8000/reportes/general", { 
+      const res = await fetch(`${BASE_URL}/reportes/general`, { 
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
         signal: controller.signal

@@ -2,7 +2,7 @@ from typing import Dict, Any, List, Optional
 import re
 import os
 from app.utils.extract_text import extract_text
-from app.utils.document_normalizer import normalize_raw_document
+from app.utils.document_normalizer import normalize_raw_document, sanitize_patient_name
 from app.utils.normalize import (
     to_float, normalize_fecha, normalize_mes_texto, norm_forma, normalize_obra_social
 )
@@ -164,33 +164,39 @@ def _extract_medico(text: str) -> Optional[str]:
 # --- DATOS PACIENTE ---
 
 def _extract_paciente_nombre(text: str) -> Optional[str]:
-    lineas = _get_logical_lines(text)
-    patterns = [
-        r"(?:paciente|nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.]?[ \t]*(.+)$",
-        r"(?:sr\.|sra\.)\s*(.+)$"
+    lineas = [l.strip() for l in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if l.strip()]
+    label_patterns = [
+        r"(?:^|\s)(?:paciente\s*:|(?:nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.])[ \t]*(.+)$",
     ]
-    for linea in lineas[:30]: 
-        l = linea.strip()
-        for pat in patterns:
-            m = re.search(pat, l, flags=re.IGNORECASE)
+    for linea in lineas[:30]:
+        for pat in label_patterns:
+            m = re.search(pat, linea, flags=re.IGNORECASE)
             if m:
-                raw_name = m.group(1).strip()
-                cortar_en = re.split(r"\s+(?:-?\s*Edad|DNI|Fecha|HC|H\.C\.|OS|Obra\s+Social|Tel[eé]fono|Tel|Celular)\b", raw_name, flags=re.IGNORECASE)
-                name = cortar_en[0].strip()
-                clean_name = re.sub(r"[\d\.:\-\(\)]", "", name).strip()
-                clean_name = re.sub(r"^(?:y\s+)?(?:apellidos?|nombres?)(?:\s*/\s*s|\(s\))?\s*[:\.]?\s*", "", clean_name, flags=re.IGNORECASE).strip()
-                if len(clean_name) > 3:
-                    return clean_name.strip(" ,.-")
+                clean_name = sanitize_patient_name(m.group(1))
+                if clean_name:
+                    return clean_name
 
-    for i, linea in enumerate(lineas[:10]):
-        l = linea.strip()
-        if not l: continue
-        if any(x in l.lower() for x in ["fecha", "informe", "historia", "neurología", "consultorio", "la plata", "buenos aires", "atención", "diagnóstico", "tratamiento"]):
-            continue
-        if 5 < len(l) < 40 and not re.search(r"\d", l):
-            if l.lower() in ["motivo de consulta", "enfermedad actual", "antecedentes"]:
-                continue
-            return l
+    # Patrones de carta/nota administrativa con nombre propio capitalizado tras "la/el paciente" o "Sr./Sra."
+    _tok = r"(?!DNI\b|D\.N\.I\b|Documento\b|Edad\b|Talla\b|Peso\b|Tel\b|HC\b|OS\b|Obra\b|Afiliado\b)[A-ZÁÉÍÓÚÑ][a-záéíóúñ\.]*\b"
+    inline_patterns = [
+        rf"(?i:\b(?:el|la|al|del)\s+paciente)[ \t]+({_tok}(?:(?:[\s,\-]+(?:de|del|la|las|los)\b)*[\s,\-]+{_tok}){{1,5}})",
+        rf"(?i:\b(?:sr\.|sra\.))[ \t]+({_tok}(?:(?:[\s,\-]+(?:de|del|la|las|los)\b)*[\s,\-]+{_tok}){{1,5}})",
+    ]
+    for linea in lineas[:25]:
+        for pat in inline_patterns:
+            for m in re.finditer(pat, linea):
+                clean_name = sanitize_patient_name(m.group(1))
+                if clean_name:
+                    return clean_name
+
+    # Fallback sin etiqueta solo para líneas estrictamente en Title Case / mayúsculas (evita frases como "Se adjunta")
+    _name_connectors = {"de", "del", "la", "las", "los", "y"}
+    for linea in lineas[:10]:
+        clean_name = sanitize_patient_name(linea)
+        if clean_name:
+            toks = [t.strip(".,-") for t in clean_name.split() if t.strip(".,-")]
+            if all(t[0].isupper() or t.lower() in _name_connectors for t in toks):
+                return clean_name
     return "Paciente Desconocido"
 
 # ESTA ES LA FUNCIÓN QUE CORREGIMOS PARA QUE ENCUENTRE EL DNI
@@ -199,7 +205,7 @@ def _extract_dni(text: str) -> Optional[str]:
     
     # Patrones más agresivos para encontrar el DNI en cualquier parte
     patterns = [
-        r"DNI\s*[:\.\-]?\s*(\d{1,2}[\.,]?\d{3}[\.,]?\d{3})", # DNI explícito (ej: 29.371.624)
+        r"DNI\s*[:\.\-]*\s*(\d{1,2}[\.,]?\d{3}[\.,]?\d{3})", # DNI explícito (ej: 29.371.624 o DNI.: 26.489.489)
         r"(?:Documento|Doc)\s*[:\.\-]?\s*([\d\.]+(?:\s*\d)?)",
         r"(?:HC|H\.C\.|Historia Cl[ií]nica)\s*[:\.\-]?\s*([\d\.]+)",
         r"\bDNI\b.*?(\d{7,8})" # DNI mencionado en medio de texto
@@ -432,6 +438,23 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
                 last_end = end
                 seen_moleculas.add(nombre_mol)
 
+        # Descartar enumeraciones parentéticas de clase terapéutica (>=3 fármacos en un mismo paréntesis, ej: "(Avonex, Betaferon, Copaxone y Rebif)")
+        if len(dedup_matches) >= 3:
+            paren_spans = [m.span() for m in re.finditer(r"\([^)]+\)", clausula)]
+            filtered_matches = []
+            for item in dedup_matches:
+                s_idx, e_idx = item[0], item[1]
+                en_enum = False
+                for p_start, p_end in paren_spans:
+                    if p_start <= s_idx and e_idx <= p_end:
+                        count_in_paren = sum(1 for x in dedup_matches if p_start <= x[0] and x[1] <= p_end)
+                        if count_in_paren >= 3:
+                            en_enum = True
+                            break
+                if not en_enum:
+                    filtered_matches.append(item)
+            dedup_matches = filtered_matches
+
         for start, end, nombre_mol, matched_text in dedup_matches:
             clausula_low = clausula.lower()
 
@@ -464,8 +487,16 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
                 frecuencia = "Diario"
 
             # Estado, fin y motivo dentro de la cláusula
-            is_explicit_active = bool(re.search(r"\b(?:inicia|iniciar|inicio\s+de|comienza|comenzar|se\s+indica|se\s+solicita|solicito|solicita|receto|prescribe|prescribo|uso\s+inmediato|actualmente|contin[uú]a|mantiene|continuidad(?:\s+terap[eé]utica)?)\b", clausula_low))
-            is_explicit_suspended = bool(
+            is_opposed_suspension = bool(re.search(
+                r"\b(?:no|sin|evitar|desaconsejo|sugiero\s+no|proponen|pretenden|intentan)\s+(?:suspender|discontinuar|interrumpir)\b",
+                clausula_low,
+            ))
+            is_prescribed_new = bool(re.search(
+                r"\b(?:se\s+indica|se\s+solicita|solicito|solicita|receto|prescribe|prescribo|uso\s+inmediato|debe\s+(?:pasar|cambiar|iniciar|rotar))\b",
+                clausula_low,
+            ))
+            is_explicit_active = is_opposed_suspension or bool(re.search(r"\b(?:inicia|iniciar|inicio\s+de|comienza|comenzar|se\s+indica|se\s+solicita|solicito|solicita|receto|prescribe|prescribo|uso\s+inmediato|actualmente|contin[uú]a|mantiene|continuidad(?:\s+terap[eé]utica)?)\b", clausula_low))
+            is_explicit_suspended = (not is_opposed_suspension) and bool(
                 any(neg in clausula_low for neg in ["hasta", "suspende", "suspendio", "suspendió", "previo", "rotar", "discontinuar", "inicialmente", "recibio", "recibió", "abandono", "abandonó", "abandonar", "interrumpio", "interrumpió", "interrumpir", "dejo", "dejó"])
                 or re.search(r"\b(?:recibir|recibi[oó]|a\s+pesar\s+de\s+(?:recibir|tratamiento)|ven[ií]a\s+recibiendo|tratamiento\s+anterior|medicaci[oó]n\s+anterior|terapia\s+anterior|abandon[oó]|abandonar|dej[oó]\s+(?:de\s+tomar|el\s+tratamiento)?|interrumpi[oó]|interrumpir|(?:reemplazad[oa]|sustituid[oa]|cambiad[oa])\s+por|rotad[oa]\s+a)\b", clausula_low)
                 or re.search(r"\b(?:sin\s+respuesta|falta\s+de\s+respuesta|escasa\s+eficacia|falla\s+terap[eé]utic[oa]|fracaso|intolerancia|no\s+tolera|ya\s+no|no\s+puede\s+esperarse|continu[oó]\s+brotando|sigui[oó]\s+brotando|nuevos?\s+brotes?|nuevas?\s+reca[íi]das?|increment[oó]\s+(?:su\s+)?discapacidad|cambiar\s+la\s+terapia|cambio\s+de\s+terapia|obliga\s+a\s+(?:un\s+)?cambio|cambio\s+urgente)\b", clausula_low)
@@ -560,6 +591,7 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
                 "frecuencia": frecuencia,
                 "estado": estado,
                 "is_explicit_active": is_explicit_active,
+                "is_prescribed_new": is_prescribed_new and estado == "Activo",
                 "inicio": fecha_inicio,
                 "fin": fin,
                 "motivo_suspension": motivo
@@ -577,6 +609,8 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
                     e["inicio"] = mention["inicio"] or e.get("inicio")
                     e["fin"] = mention["fin"] or e.get("fin")
                     e["motivo_suspension"] = mention["motivo_suspension"] or e.get("motivo_suspension")
+                    if mention.get("is_prescribed_new"):
+                        e["is_prescribed_new"] = True
                     if mention["estado"] == "Suspendido":
                         if not (e.get("is_explicit_active") and not mention.get("motivo_suspension") and not mention.get("fin")):
                             e["estado"] = "Suspendido"
@@ -601,6 +635,20 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
             if not esp.get(k) and gen.get(k):
                 esp[k] = gen[k]
         entries = [e for e in entries if e["molecula"] != "Interferón"]
+
+    # En EM no se prescriben dos DMTs simultáneos: si se solicita/rota explícitamente a un nuevo DMT, el DMT previo pasa a Suspendido
+    dmt_molecules = {
+        "Interferón Beta-1a", "Interferón Beta-1b", "Interferón", "Acetato de Glatiramer",
+        "Fingolimod", "Teriflunomida", "Dimetil Fumarato", "Natalizumab", "Ocrelizumab",
+        "Alemtuzumab", "Cladribina", "Rituximab", "Ofatumumab", "Siponimod", "Ozanimod",
+    }
+    active_dmts = [e for e in entries if e["molecula"] in dmt_molecules and e["estado"] == "Activo"]
+    if len(active_dmts) >= 2:
+        prescribed = [e for e in active_dmts if e.get("is_prescribed_new")]
+        non_prescribed = [e for e in active_dmts if not e.get("is_prescribed_new")]
+        if prescribed and non_prescribed:
+            for e in non_prescribed:
+                e["estado"] = "Suspendido"
 
     res_list = []
     for e in entries:
@@ -1046,7 +1094,7 @@ def _find_fecha_consulta(text: str, fecha_nacimiento: str = None, file_path: str
         f = _find_fecha(line)
         if f and f != fecha_nacimiento: return f
     if file_path:
-        base_name = os.path.basename(file_path)
+        base_name = os.path.splitext(os.path.basename(file_path))[0].replace("_", " ")
         f_file = _find_fecha(base_name)
         if f_file and f_file != fecha_nacimiento:
             return f_file
@@ -1222,7 +1270,12 @@ def _apply_active_profile_rules(text: str, medico_id: str):
         
     return text, reglas_aplicadas, version_perfil
 
-def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = False) -> Dict[str, Any]:
+def process(
+    file_path: str,
+    medico_id: Optional[str] = None,
+    use_ollama: bool = False,
+    original_filename: Optional[str] = None,
+) -> Dict[str, Any]:
     raw_text, n_pages, tipo = extract_text(file_path)
     
     # 0. Capa 0.5: Normalizador Documental & Aislamiento de Cabecera Administrativa
@@ -1258,7 +1311,7 @@ def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = 
     nro_afiliado = cabecera_data.get("nro_afiliado") or datos_extra.get("nro_afiliado")
     
     fecha_nac = datos_extra.get("fecha_nacimiento")
-    fecha_cons = _find_fecha_consulta(raw_text, fecha_nac, file_path)
+    fecha_cons = _find_fecha_consulta(raw_text, fecha_nac, original_filename or file_path)
     fecha_ini = _find_fecha_inicio_sintomas(raw_text)
     medico_cons = _extract_medico(raw_text)
     
@@ -1277,19 +1330,35 @@ def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = 
     tratamientos = _extract_tratamientos_bloque(raw_text)
     
     edss = None
-    m_edss = re.search(r"\b(?:edss(?:\s+de\s+kurtzke)?|kurtzke)(?:\s+(?:actual|estimad[oa]|de|en|es))*\s*[:\.]?\s*(?:de\s+)?(\d+(?:[\.,]\d+)?)\b", raw_text, re.IGNORECASE)
-    if m_edss: 
-        try: edss = to_float(m_edss.group(1))
-        except: pass
-        
+    m_edss = re.search(
+        r"\b(?:edss(?:\s+de\s+kurtzke)?|kurtzke)(?:\s+(?:actual(?:mente)?|estimad[oa]|estabilizad[oa]|estable|est[aá]|se\s+mantiene|se\s+encuentra|de|en|es))*\s*[:\.]?\s*(?:de\s+|en\s+)?(\d+(?:[\.,]\d+)?)\b",
+        raw_text,
+        re.IGNORECASE,
+    )
+    if m_edss:
+        try:
+            edss_val = to_float(m_edss.group(1))
+            if edss_val is not None and 0.0 <= edss_val <= 10.0:
+                edss = edss_val
+        except Exception:
+            pass
+
     forma = None
-    if re.search(r"\b(?:emrr|rr|(?:reca[ií]das?|brotes?)\s*y\s*remisiones|recurrente[\s\-]*remitente)\b", raw_text, re.IGNORECASE):
+    texto_para_forma = "\n".join(
+        ln for ln in raw_text.splitlines()
+        if not re.search(r"\b(?:trial\s+group|placebo-controlled|randomized|n\s+engl\s+j\s+med|ectrims|actrims|et\s+al\.?|vol\.\s*\d+|pp\.?\s*\d+)\b", ln, re.IGNORECASE)
+    )
+    if re.search(
+        r"\b(?:emrr|rr|(?:reca[ií]das?|brotes?)\s*y\s*remisiones|reca[ií]da[\s\-]+remisi[oó]n|recurrente[\s\-]*remitente|remitente[\s\-]*recurrente)\b",
+        texto_para_forma,
+        re.IGNORECASE,
+    ):
         forma = "RR"
-    elif re.search(r"\b(?:emsp|sp|progresi[oó]n\s+secundaria|secundariamente\s+progresiva)\b", raw_text, re.IGNORECASE):
+    elif re.search(r"\b(?:emsp|sp|progresi[oó]n\s+secundaria|secundariamente\s+progresiva)\b", texto_para_forma, re.IGNORECASE):
         forma = "SP"
-    elif re.search(r"\b(?:empp|pp|primaria\s+progresiva|progresiva\s+primaria)\b", raw_text, re.IGNORECASE):
+    elif re.search(r"\b(?:empp|pp(?!\.?\s*\d)|primaria\s+progresiva|progresiva\s+primaria)\b", texto_para_forma, re.IGNORECASE):
         forma = "PP"
-    elif re.search(r"\b(?:cis|s[ií]ndrome\s+cl[ií]nico\s+aislado)\b", raw_text, re.IGNORECASE):
+    elif re.search(r"\b(?:cis|s[ií]ndrome\s+cl[ií]nico\s+aislado)\b", texto_para_forma, re.IGNORECASE):
         forma = "CIS"
      
     puncion = _extract_puncion(text)
@@ -1298,9 +1367,13 @@ def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = 
     laboratorios = _extract_laboratorios(text)
     otros_estudios = _extract_otros_estudios(text)
  
+    fuente_meta = {"tipo": tipo, "nombre_archivo": os.path.basename(file_path)}
+    if original_filename:
+        fuente_meta["nombre_original"] = os.path.basename(original_filename)
+
     borrador = {
         "estado": "Procesado",
-        "fuente": {"tipo": tipo, "nombre_archivo": os.path.basename(file_path)},
+        "fuente": fuente_meta,
         "meta_perfil": meta_perfil,
         "paciente": {
             "nombre": paciente_nombre, 

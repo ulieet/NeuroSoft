@@ -1,6 +1,56 @@
 import re
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Optional, Tuple
 from app.utils.normalize import normalize_obra_social
+
+_HEADER_FIELD_CUT_RE = re.compile(
+    r"(?:\s{2,}|\s+)(?:-?\s*edad|talla|peso|sexo|tel[eé]fono|tel\.?|cel(?:ular)?|dni|d\.n\.i\.?|documento|obra\s+social|o\.s\.|afiliado|n[ro°º\.]*\s*(?:de\s*)?afiliado|fecha|f\.?\s*nac|nacimiento|direcci[oó]n|domicilio|hc|h\.c\.|historia\s+cl[ií]nica|nacionalidad|estado\s+civil)\b",
+    re.IGNORECASE,
+)
+
+_NON_NAME_TOKENS_RE = re.compile(
+    r"\b(?:a[ñn]os|riesgo|terapia|tratamiento|antecedentes?|diagn[oó]sticos?|esclerosis|colegas|auditores?|auditor[ií]a|m[eé]dic[oa]s?|depto|departamento|t[eé]cnic[oa]s?|cient[ií]fic[oa]s?|farmacia|neurolog[ií]a|gerencia|comit[eé]|ministerio|especialista|jerarquizad[oa]|reca[ií]das?|brotes?|v[ií]a|dosis|recetas?|presidente|directora?|gerente|auditor(?:a|es)?|jefe|hospital|servicio|secci[oó]n|bibliograf[ií]a|inicia|refiere|presenta|responde|suspender|continuar|solicito|urgente|informe|resumen|historia|cl[ií]nica|motivo|consulta|enfermedad|actual|evoluci[oó]n|examen|estudios|comentario|observaciones|plan|medicaci[oó]n|copaxone|interfer[oó]n|fingolimod|obra\s+social|afiliado|sres|estimad[oa]s?|se[ñn]ores|buenos\s+aires|la\s+plata|dr|dra)\b",
+    re.IGNORECASE,
+)
+
+
+def sanitize_patient_name(raw_nom: Optional[str]) -> Optional[str]:
+    """
+    Limpia y valida estructuralmente un candidato a nombre de paciente.
+    Rechaza prosa clínica, encabezados institucionales y cargos administrativos.
+    """
+    if not raw_nom or not isinstance(raw_nom, str):
+        return None
+
+    clean = _HEADER_FIELD_CUT_RE.split(raw_nom.strip())[0].strip()
+    clean = re.sub(
+        r"^(?:y\s+)?(?:apellidos?|nombres?)(?:\s*/\s*s|\(s\))?\s*[:\.]?\s*",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    ).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    clean = re.sub(r"\s+,", ",", clean)
+    clean = re.sub(r",\s*", ", ", clean)
+    clean = re.sub(r"^[\s\.,\-_:;()]+|[\s\.,\-_:;()]+$", "", clean).strip()
+
+    if len(clean) < 3 or len(clean) > 65:
+        return None
+    if re.search(r"\d", clean):
+        return None
+    if clean[0].islower():
+        return None
+    if any(ch in clean for ch in (":", ";", "?", "!", "/", "\\", '"', "“", "”")):
+        return None
+    if "(" in clean or ")" in clean:
+        return None
+
+    tokens = [t.strip(".,-") for t in clean.split() if t.strip(".,-")]
+    if len(tokens) < 2 or len(tokens) > 7:
+        return None
+    if _NON_NAME_TOKENS_RE.search(clean):
+        return None
+
+    return clean
 
 def normalize_raw_document(raw_text: str) -> Tuple[str, Dict[str, Any]]:
     """
@@ -53,8 +103,8 @@ def _extract_cabecera_administrativa(text: str) -> Dict[str, Any]:
         "nro_afiliado": None
     }
     
-    # DNI
-    m_dni = re.search(r"(?:dni|d\.n\.i\.|documento)\s*[:\.]?\s*([\d\.\s]{7,12})", header_text, re.IGNORECASE)
+    # DNI (soporta variantes como "DNI:", "DNI.:", "D.N.I.:")
+    m_dni = re.search(r"(?:dni|d\.n\.i\.|documento)\s*[:\.\-]*\s*([\d\.\s]{7,12})", header_text, re.IGNORECASE)
     if m_dni:
         clean_dni = "".join(filter(str.isdigit, m_dni.group(1)))
         if 7 <= len(clean_dni) <= 9:
@@ -91,20 +141,15 @@ def _extract_cabecera_administrativa(text: str) -> Dict[str, Any]:
         if clean_af and not re.match(r"^[-_.\s]+$", clean_af) and not re.match(r"^(?:no\s+posee|sin\s+n[uú]mero)$", clean_af, re.IGNORECASE):
             data["nro_afiliado"] = clean_af
 
-    # Paciente / Nombre
+    # Paciente / Nombre (exige inicio de línea y delimitador de etiqueta para no capturar prosa clínica)
     m_nom = re.search(
-        r"(?:paciente|nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.]?[ \t]*([^\n\r]+)",
+        r"(?:^|\n)[ \t]*(?:paciente\s*:|(?:nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.])[ \t]*([^\n\r]+)",
         header_text,
         re.IGNORECASE,
     )
     if m_nom:
-        raw_nom = m_nom.group(1).strip()
-        clean_nom = re.split(r"(?i)\s+(?:tel|dni|obra|afiliado|fecha|nacimiento|direcci[oó]n)", raw_nom)[0].strip()
-        clean_nom = re.sub(r"^(?:y\s+)?(?:apellidos?|nombres?)(?:\s*/\s*s|\(s\))?\s*[:\.]?\s*", "", clean_nom, flags=re.IGNORECASE).strip()
-        clean_nom = re.sub(r"[\s\.,\-_:]+$", "", clean_nom).strip()
-        clean_nom = re.sub(r"\s+,", ",", clean_nom)
-        clean_nom = re.sub(r",\s*", ", ", clean_nom)
-        if len(clean_nom) > 2:
+        clean_nom = sanitize_patient_name(m_nom.group(1))
+        if clean_nom:
             data["nombre"] = clean_nom
 
     return data

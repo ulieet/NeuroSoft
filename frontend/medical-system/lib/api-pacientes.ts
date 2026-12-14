@@ -50,14 +50,14 @@ export function normalizarDni(dni?: string | null): string {
 
 export async function getHistoriasDePaciente(idPaciente: string): Promise<HistoriaBackend[]> {
   try {
-    const res = await fetch(`${API_URL}/historias`, { cache: "no-store" });
+    const idBuscado = normalizarDni(idPaciente);
+    if (!idBuscado) return [];
+
+    const res = await fetch(`${API_URL}/historias?dni=${encodeURIComponent(idBuscado)}`, { cache: "no-store" });
     if (!res.ok) return [];
     
     const data = await res.json();
     const todasLasHistorias = data.items || [];
-
-    const idBuscado = normalizarDni(idPaciente);
-    if (!idBuscado) return [];
 
     return todasLasHistorias.filter((h: any) => {
        const dniHistoria = h.paciente?.dni ?? h.paciente?.id ?? "";

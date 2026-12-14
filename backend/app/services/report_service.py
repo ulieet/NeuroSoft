@@ -21,7 +21,18 @@ NOMBRES_FEM = {
     "maria", "paola", "laura", "julia", "sofia", "valentina", "carla", "lucia",
     "florencia", "camila", "mariana", "valeria", "carolina", "gabriela", "natalia",
     "cecilia", "patricia", "silvina", "andrea", "veronica", "analia", "romina",
-    "daniela", "alejandra", "claudia", "monica", "susana", "graciela", "marta"
+    "daniela", "alejandra", "claudia", "monica", "susana", "graciela", "marta",
+    "ana", "alicia", "gladys", "roxana", "yesica", "jessica", "jesica", "debora",
+    "sandra", "eliana", "victoria", "paula", "marcela", "silvia", "adriana",
+    "dolores", "angelica", "soledad", "barbara", "iratxe", "karina", "liliana",
+    "beatriz", "norma", "mirta", "estela", "viviana", "cintia", "vanesa",
+    "noelia", "gisela", "yamila", "sabrina", "rocio", "agustina", "milagros",
+    "micaela", "nadia", "brenda", "belen", "carmen", "rosa", "teresa", "isabel",
+    "clara", "ines", "miriam", "stella", "nancy", "nora", "olga", "esther",
+    "elena", "eugenia", "magdalena", "constanza", "julieta", "antonella",
+    "macarena", "lourdes", "malena", "candela", "pilar", "gloria", "edith",
+    "marina", "lorena", "fabiana", "yanina", "estefania", "daiana", "jimena",
+    "ximena", "tamara", "celeste", "marisol", "eva"
 }
 
 _REPORT_CACHE = {"key": None, "data": None}
@@ -42,6 +53,59 @@ def _strip_accents(text) -> str:
         c for c in unicodedata.normalize("NFD", str(text).lower())
         if unicodedata.category(c) != "Mn"
     )
+
+
+def _extract_given_names(nombre_str: str) -> list:
+    """Extrae posibles nombres de pila soportando 'Apellido, Nombre' y 'Nombre Apellido'."""
+    if not nombre_str:
+        return []
+    segmento = nombre_str.split(",", 1)[1] if "," in nombre_str else nombre_str
+    limpio = re.sub(r"[^a-z\s]", " ", _strip_accents(segmento))
+    return [tok for tok in limpio.split() if len(tok) >= 2]
+
+
+def _es_paciente_em(visits: list) -> bool:
+    """Determina si el paciente pertenece a la cohorte de Esclerosis Múltiple / CIS."""
+    for v in reversed(visits):
+        v_data = _as_dict(v.get("data"))
+        enf = _as_dict(v_data.get("enfermedad"))
+        cod = str(enf.get("codigo") or "").strip().upper()
+        dx = _strip_accents(enf.get("diagnostico"))
+        forma = str(enf.get("forma") or "").strip().upper()
+        if cod == "G35" or "esclerosis multiple" in dx or "sindrome clinico aislado" in dx or forma in ("RR", "SP", "PP", "CIS"):
+            return True
+        if cod or dx:
+            return False
+    return False
+
+
+def _select_recent_rmns(rmn_list: list, ref_dt: datetime, max_days: int = 548) -> list:
+    """Selecciona RMNs recientes (<= 18 meses) respecto a la consulta; si todas son anteriores, usa la más reciente."""
+    if not rmn_list:
+        return []
+    dated = []
+    undated = []
+    for r in rmn_list:
+        if not isinstance(r, dict):
+            continue
+        r_dt = _parse_date(r.get("fecha"))
+        if r_dt and r_dt.year > 1900:
+            dated.append((r_dt, r))
+        else:
+            undated.append(r)
+
+    if dated and ref_dt and ref_dt.year > 1900:
+        recientes = [r for r_dt, r in dated if -30 <= (ref_dt - r_dt).days <= max_days]
+        if recientes:
+            return recientes
+        dated.sort(key=lambda pair: pair[0])
+        return [dated[-1][1]]
+
+    if dated:
+        dated.sort(key=lambda pair: pair[0])
+        return [dated[-1][1]]
+
+    return undated
 
 
 def clasificar_potencia(med_name: str) -> str:
@@ -93,6 +157,7 @@ def generar_estadisticas_generales():
     reporte_base = {
         "resumen_general": {
             "total_pacientes": 0,
+            "pacientes_em": 0,
             "historias_registradas": 0,
             "promedio_edad_diagnostico": 0,
             "promedio_edad_actual": 0,
@@ -101,7 +166,7 @@ def generar_estadisticas_generales():
         "kpis_em": {
             "pacientes_neda3": 0.0,
             "arr_promedio": 0.0,
-            "tiempo_a_edss_6_0_promedio": 14.5,
+            "tiempo_a_edss_6_0_promedio": None,
             "porcentaje_boc_positivas": 0
         },
         "discapacidad_y_progression": {
@@ -169,7 +234,8 @@ def generar_estadisticas_generales():
         "RR": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0},
         "SP": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0},
         "PP": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0},
-        "CIS": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0}
+        "CIS": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0},
+        "Sin especificar": {"alta_eficacia": 0, "moderada": 0, "sin_tratamiento": 0},
     }
 
     dmts_count = {}
@@ -181,9 +247,12 @@ def generar_estadisticas_generales():
     edades_actuales = []
     edades_diagnostico = []
     edss_por_anio = {}
+    tiempos_a_edss_6 = []
+    pacientes_em = 0
 
     for dni, visits in patient_histories.items():
         latest = _as_dict(visits[-1].get("data"))
+        latest_dt = visits[-1].get("fecha_dt")
         earliest = _as_dict(visits[0].get("data"))
 
         pac = _as_dict(latest.get("paciente"))
@@ -192,21 +261,42 @@ def generar_estadisticas_generales():
         compl = _as_dict(latest.get("complementarios"))
         txt = _as_dict(latest.get("secciones_texto"))
 
-        sexo = str(pac.get("sexo") or "").strip().upper()
+        sexo = ""
+        for v in reversed(visits):
+            s = str(_as_dict(_as_dict(v.get("data")).get("paciente")).get("sexo") or "").strip().upper()
+            if s:
+                sexo = s
+                break
         nombre_str = str(pac.get("nombre") or "").strip()
-        primer_nombre = _strip_accents(nombre_str).split()[0] if nombre_str else ""
-        if sexo in ("F", "FEMENINO") or primer_nombre in NOMBRES_FEM:
+        given_names = _extract_given_names(nombre_str)
+        if sexo in ("F", "FEMENINO") or any(n in NOMBRES_FEM for n in given_names):
             genero_fem += 1
 
         birth_str = pac.get("fecha_nacimiento")
+        if not birth_str:
+            for v in reversed(visits):
+                b = _as_dict(_as_dict(v.get("data")).get("paciente")).get("fecha_nacimiento")
+                if b:
+                    birth_str = b
+                    break
         edad_act = get_age(birth_str)
         if edad_act > 0:
             edades_actuales.append(edad_act)
 
-        fecha_inicio_enf = enf.get("fecha_inicio") or _as_dict(earliest.get("consulta")).get("fecha")
-        edad_dx = get_age(birth_str, ref=fecha_inicio_enf)
+        fecha_inicio_enf = None
+        for v in reversed(visits):
+            fi = _as_dict(_as_dict(v.get("data")).get("enfermedad")).get("fecha_inicio")
+            if fi:
+                fecha_inicio_enf = fi
+                break
+        ref_dx = fecha_inicio_enf or _as_dict(earliest.get("consulta")).get("fecha")
+        edad_dx = get_age(birth_str, ref=ref_dx)
         if edad_dx > 0:
             edades_diagnostico.append(edad_dx)
+
+        if not _es_paciente_em(visits):
+            continue
+        pacientes_em += 1
 
         dmt_activo = "Sin Tratamiento"
         potencia_activa = "sin_tratamiento"
@@ -233,13 +323,19 @@ def generar_estadisticas_generales():
         for sop in soportes_paciente:
             soporte_count[sop] = soporte_count.get(sop, 0) + 1
 
-        forma = str(enf.get("forma") or "RR")
-        if forma not in formas_clinicas:
-            forma = "RR"
+        forma = None
+        for v in reversed(visits):
+            f_val = str(_as_dict(_as_dict(v.get("data")).get("enfermedad")).get("forma") or "").strip().upper()
+            if f_val in ("RR", "SP", "PP", "CIS"):
+                forma = f_val
+                break
+        if not forma:
+            forma = "Sin especificar"
         formas_clinicas[forma][potencia_activa] += 1
 
         brotes_paciente = 0
         edss_series = []
+        primera_fecha_edss_6 = None
         tiene_boc_realizada = False
         tiene_boc_positiva = False
         tiene_atrofia = False
@@ -256,6 +352,8 @@ def generar_estadisticas_generales():
                     edss_series.append(edss_val)
                     if v["fecha_dt"].year > 1900:
                         edss_por_anio.setdefault(v["fecha_dt"].year, []).append(edss_val)
+                        if edss_val >= 6.0 and primera_fecha_edss_6 is None:
+                            primera_fecha_edss_6 = v["fecha_dt"]
 
                 full_v_txt = _strip_accents(
                     f"{v_txt.get('evolucion') or ''} {v_txt.get('comentario') or ''} {v_txt.get('sintomas_principales') or ''}"
@@ -284,6 +382,13 @@ def generar_estadisticas_generales():
             except Exception:
                 continue
 
+        if primera_fecha_edss_6 and fecha_inicio_enf:
+            inicio_dt = _parse_date(fecha_inicio_enf)
+            if inicio_dt and inicio_dt.year > 1900:
+                diff_anios = (primera_fecha_edss_6 - inicio_dt).days / 365.25
+                if 0 < diff_anios < 60:
+                    tiempos_a_edss_6.append(diff_anios)
+
         if tiene_boc_realizada:
             boc_total += 1
             if tiene_boc_positiva:
@@ -300,14 +405,17 @@ def generar_estadisticas_generales():
         total_anios_seguimiento += anios
 
         actividad_rmn = False
-        rmn_list = _as_list(compl.get("rmn"))
+        rmn_list = _select_recent_rmns(_as_list(compl.get("rmn")), latest_dt)
         if rmn_list:
             for r in rmn_list:
-                if not isinstance(r, dict):
-                    continue
                 act = _strip_accents(r.get("actividad"))
                 gd = _strip_accents(r.get("gd"))
-                if ("activa" in act and "inactiva" not in act) or "positiv" in gd:
+                es_activa = "activa" in act and "inactiva" not in act and "sin actividad" not in act
+                es_captante = (
+                    ("captante" in gd and "no captante" not in gd)
+                    or ("positiv" in gd and "negativ" not in gd)
+                )
+                if es_activa or es_captante:
                     actividad_rmn = True
             if actividad_rmn:
                 rmn_stats["activos"] += 1
@@ -327,7 +435,7 @@ def generar_estadisticas_generales():
             if delta >= umbral:
                 progresion_edss = True
 
-        if rmn_list or edss_series or full_latest_txt.strip():
+        if rmn_list or len(edss_series) >= 2 or brote_reciente or negado_latest:
             neda_evaluables += 1
             if not actividad_rmn and not brote_reciente and not progresion_edss:
                 neda_count += 1
@@ -342,6 +450,12 @@ def generar_estadisticas_generales():
             motivos.append("Inicio Tratamiento")
         else:
             motivos.append("Continuidad / Estable")
+
+    formas_chart = [
+        {"forma": k, **v}
+        for k, v in formas_clinicas.items()
+        if k != "Sin especificar" or sum(v.values()) > 0
+    ]
 
     uso_dmt_chart = [
         {
@@ -379,19 +493,20 @@ def generar_estadisticas_generales():
     resultado = {
         "resumen_general": {
             "total_pacientes": total,
+            "pacientes_em": pacientes_em,
             "historias_registradas": total_registradas,
-            "promedio_edad_diagnostico": int(round(sum(edades_diagnostico) / len(edades_diagnostico))) if edades_diagnostico else 32,
+            "promedio_edad_diagnostico": int(round(sum(edades_diagnostico) / len(edades_diagnostico))) if edades_diagnostico else 0,
             "promedio_edad_actual": int(round(sum(edades_actuales) / len(edades_actuales))) if edades_actuales else 0,
             "porcentaje_femenino": int(round((genero_fem / total) * 100)) if total else 0
         },
         "kpis_em": {
             "pacientes_neda3": round(neda_count / neda_evaluables, 2) if neda_evaluables else 0.0,
             "arr_promedio": round(total_brotes_cohorte / total_anios_seguimiento, 2) if total_anios_seguimiento else 0.0,
-            "tiempo_a_edss_6_0_promedio": 14.5,
+            "tiempo_a_edss_6_0_promedio": round(sum(tiempos_a_edss_6) / len(tiempos_a_edss_6), 1) if tiempos_a_edss_6 else None,
             "porcentaje_boc_positivas": int(round((boc_pos / boc_total) * 100)) if boc_total else 0
         },
         "discapacidad_y_progression": {
-            "relacion_forma_terapia": [{"forma": k, **v} for k, v in formas_clinicas.items()],
+            "relacion_forma_terapia": formas_chart,
             "edss_progresion_historica": edss_hist_chart
         },
         "tratamiento_dmt": {
@@ -401,7 +516,7 @@ def generar_estadisticas_generales():
         "neuroimagen": {
             "conteo_lcr": boc_total,
             "conteo_rmn_total": rmn_stats["activos"] + rmn_stats["inactivos"],
-            "porcentaje_atrofia_reportada": int(round((atrofia_count / total) * 100)) if total else 0,
+            "porcentaje_atrofia_reportada": int(round((atrofia_count / pacientes_em) * 100)) if pacientes_em else 0,
             "actividad_rmn_bianual": [{"periodo": "Actual", "activos": rmn_stats["activos"], "inactivos": rmn_stats["inactivos"]}]
         },
         "tratamiento_soporte": soporte_chart

@@ -136,7 +136,7 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                 
                 print(f"[JOB LOG {job_id}] Invocando nlp_service.process()...")
                 t_nlp0 = time.time()
-                borrador = nlp_service.process(perm_path)
+                borrador = nlp_service.process(perm_path, original_filename=orig_filename)
                 t_nlp_elapsed = round(time.time() - t_nlp0, 2)
                 print(f"[JOB LOG {job_id}] Extracción NLP completada en {t_nlp_elapsed}s.")
                 
@@ -231,7 +231,7 @@ async def importar_historia(
         buffer.write(await file.read())
 
     try:
-        borrador = nlp_service.process(file_path, medico_id=medico_id)
+        borrador = nlp_service.process(file_path, medico_id=medico_id, original_filename=file.filename)
     except Exception as e:
         os.remove(file_path)
         print(f"Error procesando NLP: {e}")

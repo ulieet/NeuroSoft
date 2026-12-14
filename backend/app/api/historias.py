@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Body
 import os
 import shutil
 import uuid
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi.responses import FileResponse
 from app.services import profile_service, storage_service
 
@@ -35,7 +35,8 @@ def crear_historia(historia: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=500, detail=f"Error al guardar historia: {str(e)}")
 
 @router.get("/historias", summary="Listar historias clínicas")
-def listar_historias():
+def listar_historias(dni: Optional[str] = None, include_data: bool = False):
+    clean_dni_filter = "".join(filter(str.isdigit, str(dni))) if dni else ""
     items: List[Dict[str, Any]] = []
     for h in storage_service.list_all_historias(data_dir=DATA_DIR):
         try:
@@ -46,6 +47,12 @@ def listar_historias():
             consulta = data_source.get("consulta", {})
 
             paciente_final = paciente if paciente else h.get("paciente_snapshot", {})
+            if clean_dni_filter:
+                dni_hist = "".join(
+                    filter(str.isdigit, str(paciente_final.get("dni") or paciente_final.get("id") or ""))
+                )
+                if dni_hist != clean_dni_filter:
+                    continue
             diagnostico_final = enf.get("diagnostico") if enf.get("diagnostico") else h.get("diagnostico")
             diferenciales = (
                 enf.get("diagnosticos_diferenciales")
@@ -71,7 +78,7 @@ def listar_historias():
             fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
             edss_final = enf.get("edss") if enf.get("edss") is not None else h.get("escalaEDSS")
 
-            items.append({
+            item = {
                 "id": h.get("id"),
                 "estado": h.get("estado", "pendiente"),
                 "nivel_criticidad": h.get("nivel_criticidad", "medio"),
@@ -82,7 +89,10 @@ def listar_historias():
                 "forma": forma_final,
                 "fecha_consulta": fecha_final,
                 "edss": edss_final,
-            })
+            }
+            if include_data:
+                item["data"] = data_source
+            items.append(item)
         except Exception:
             continue
 

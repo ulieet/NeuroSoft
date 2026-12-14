@@ -11,7 +11,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="NeuroSoft Backend - Grupo 21", lifespan=lifespan)
+app = FastAPI(title="NeuroDatAR Backend", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

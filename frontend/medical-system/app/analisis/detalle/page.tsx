@@ -59,6 +59,30 @@ const normalizarNombreDMT = (nombre: string) => {
   return nombre;
 };
 
+const parseFechaTimestamp = (fechaStr?: string | null): number | null => {
+  if (!fechaStr) return null;
+  const limpia = String(fechaStr).trim().split("T")[0];
+  const iso = limpia.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+  const latam = limpia.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (latam) return Date.UTC(Number(latam[3]), Number(latam[2]) - 1, Number(latam[1]));
+  const ts = new Date(fechaStr).getTime();
+  return Number.isFinite(ts) ? ts : null;
+};
+
+const tieneIntoleranciaClinica = (comentario?: string | null, motivoSuspension?: string | null): boolean => {
+  const motivoNorm = normalizarTexto(motivoSuspension || "");
+  if (motivoNorm && /\b(intolerancia|no tolera|efectos? adversos?|toxicidad)\b/.test(motivoNorm)) {
+    return true;
+  }
+  const texto = normalizarTexto(comentario || "");
+  if (!texto) return false;
+  if (/\b(sin intolerancia|no presenta intolerancia|buena tolerancia|excelente tolerancia|sin efectos? adversos?)\b/.test(texto)) {
+    return false;
+  }
+  return /\b(intolerancia|no tolera)\b/.test(texto);
+};
+
 const formatearFechaVista = (fechaStr?: string | null) => {
   if (!fechaStr || typeof fechaStr !== "string") return "—";
   const partes = fechaStr.split("T")[0].split("-");
@@ -86,8 +110,24 @@ function DetalleAnalisisContent() {
     const cargarTodo = async () => {
       setEstaCargando(true);
       try {
-        const p = await getPaciente(pacienteId);
+        const dniLimpio = pacienteId.replace(/\D/g, "");
+        const [p, resHistorias] = await Promise.all([
+          getPaciente(pacienteId),
+          dniLimpio
+            ? fetch(`${BASE_URL}/historias?dni=${encodeURIComponent(dniLimpio)}&include_data=true`, { cache: "no-store" })
+            : Promise.resolve(null),
+        ]);
         setPaciente(p);
+
+        if (resHistorias && resHistorias.ok) {
+          const payload = await resHistorias.json();
+          const items = Array.isArray(payload?.items) ? payload.items : [];
+          if (items.length > 0 && items.every((h: any) => h.data)) {
+            setHistoriasRaw(items.map((h: any) => ({ id: h.id, ...h.data })));
+            return;
+          }
+        }
+
         const lista = await getHistoriasDePaciente(pacienteId);
         const detalles = await Promise.all(
           lista.map(async (h) => {
@@ -106,9 +146,14 @@ function DetalleAnalisisContent() {
   const analisis = useMemo(() => {
     if (historiasRaw.length === 0) return null;
 
-    const ordenadas = [...historiasRaw].sort((a, b) => 
-      new Date(a.consulta?.fecha || 0).getTime() - new Date(b.consulta?.fecha || 0).getTime()
-    );
+    const ordenadas = [...historiasRaw].sort((a, b) => {
+      const tsA = parseFechaTimestamp(a.consulta?.fecha);
+      const tsB = parseFechaTimestamp(b.consulta?.fecha);
+      if (tsA === null && tsB === null) return 0;
+      if (tsA === null) return 1;
+      if (tsB === null) return -1;
+      return tsA - tsB;
+    });
 
     const registros = ordenadas.map(h => {
       const todosTrats = h.tratamientos || [];
@@ -128,8 +173,9 @@ function DetalleAnalisisContent() {
         (t: any) => esTratamientoDMT(t) && normalizarTexto(t.estado || "") === "suspendido"
       );
 
-      const esIntolerante = tDMT?.tolerancia === false ||
-                            (h.secciones_texto?.comentario || "").toLowerCase().includes("intolerancia");
+      const esIntolerante =
+        tDMT?.tolerancia === false ||
+        tieneIntoleranciaClinica(h.secciones_texto?.comentario, dmtSuspendido?.motivo_suspension);
 
       const edssRaw = h.enfermedad?.edss;
       const edssParsed = edssRaw !== null && edssRaw !== undefined && edssRaw !== ""
@@ -178,20 +224,24 @@ function DetalleAnalisisContent() {
     const intervalos = [];
     if (registrosConEdss.length > 0) {
       let edssActual = registrosConEdss[0].edss;
-      let fechaInicio = new Date(registrosConEdss[0].fechaRaw || 0);
+      let fechaInicioTs = parseFechaTimestamp(registrosConEdss[0].fechaRaw);
       let setDMTs = new Set([registrosConEdss[0].dmt]);
 
       for (let i = 1; i < registrosConEdss.length; i++) {
         if (registrosConEdss[i].edss !== edssActual) {
-          const fechaHito = new Date(registrosConEdss[i].fechaRaw || 0);
+          const fechaHitoTs = parseFechaTimestamp(registrosConEdss[i].fechaRaw);
+          const tiempoTexto =
+            fechaInicioTs !== null && fechaHitoTs !== null
+              ? `${diffMeses(new Date(fechaInicioTs), new Date(fechaHitoTs))} meses`
+              : "Fecha no registrada";
           intervalos.push({
             cambio: `EDSS ${edssActual} → ${registrosConEdss[i].edss}`,
-            tiempo: `${diffMeses(fechaInicio, fechaHito)} meses`,
+            tiempo: tiempoTexto,
             medicacion: Array.from(setDMTs).filter(d => d !== "Sin DMT").join(", ") || "Ninguno",
             severidad: registrosConEdss[i].edss > edssActual ? 'empeoro' : 'mejoro'
           });
           edssActual = registrosConEdss[i].edss;
-          fechaInicio = fechaHito;
+          fechaInicioTs = fechaHitoTs;
           setDMTs = new Set([registrosConEdss[i].dmt]);
         } else {
           setDMTs.add(registrosConEdss[i].dmt);

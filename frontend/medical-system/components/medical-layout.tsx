@@ -30,7 +30,7 @@ export function MedicalLayout({ children, currentPage = "dashboard" }: MedicalLa
           <div className="flex h-16 items-center justify-between px-4">
             <div className="flex items-center gap-2">
               <Stethoscope className="h-8 w-8 text-secondary" />
-              <span className="text-lg font-semibold text-card-foreground">NeuroSoft</span>
+              <span className="text-lg font-semibold text-card-foreground">NeuroDatAR</span>
             </div>
             <Button variant="ghost" size="sm" onClick={() => setSidebarOpen(false)}>
               <X className="h-5 w-5" />
@@ -60,7 +60,7 @@ export function MedicalLayout({ children, currentPage = "dashboard" }: MedicalLa
           <div className="flex h-16 items-center px-4">
             <div className="flex items-center gap-2">
               <Stethoscope className="h-8 w-8 text-secondary" />
-              <span className="text-lg font-semibold text-card-foreground">NeuroClinic</span>
+              <span className="text-lg font-semibold text-card-foreground">NeuroDatAR</span>
             </div>
           </div>
           <nav className="flex-1 space-y-1 px-2 py-4">

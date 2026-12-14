@@ -7,7 +7,7 @@ import { Suspense } from "react"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  title: "NeuroClinic - Sistema de Gestión de Historias Clínicas",
+  title: "NeuroDatAR - Sistema de Gestión de Historias Clínicas",
   description: "Sistema profesional para la gestión de historias clínicas neurológicas",
   
   icons: {
