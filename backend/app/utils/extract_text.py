@@ -44,8 +44,19 @@ def _extract_from_docx(file_path: str):
     text = ""
     try:
         doc = Document(file_path)
-        full_text = [para.text for para in doc.paragraphs]
-        text = "\n".join(full_text)
+        bloques = [para.text for para in doc.paragraphs if para.text and para.text.strip()]
+        for table in doc.tables:
+            for row in table.rows:
+                celdas = []
+                prev_cell_text = None
+                for cell in row.cells:
+                    cell_text = " ".join(cell.text.split()).strip()
+                    if cell_text and cell_text != prev_cell_text:
+                        celdas.append(cell_text)
+                        prev_cell_text = cell_text
+                if celdas:
+                    bloques.append(" | ".join(celdas))
+        text = "\n".join(bloques)
         pages = max(1, len(text) // 3000) 
         return text, pages, "DOCX"
     except Exception as e:

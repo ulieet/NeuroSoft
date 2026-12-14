@@ -19,6 +19,7 @@ import {
   ClipboardList, 
   TrendingUp, 
   User,
+  Edit,
   Trash, 
   Plus,
   Activity,
@@ -86,18 +87,20 @@ function PaginaEditarHistoria() {
             apellido = partes[0].trim()
             nombre = partes[1].trim()
           } else if (nombre) {
-            apellido = nombre 
+            apellido = nombre
+            nombre = ""
           }
 
+          const pBorrador = data.borrador?.paciente || {}
           setPaciente({
             id: historiaId,
             nombre,
             apellido,
-            dni: pInfo.dni || "",
-            fechaNacimiento: pInfo.fecha_nacimiento || "",
-            sexo: "", telefono: "", email: "", direccion: "", 
-            obraSocial: pInfo.obra_social || "", 
-            numeroAfiliado: pInfo.nro_afiliado || "", 
+            dni: pInfo.dni || pBorrador.dni || "",
+            fechaNacimiento: pInfo.fecha_nacimiento || pBorrador.fecha_nacimiento || "",
+            sexo: pInfo.sexo || pBorrador.sexo || "", telefono: "", email: "", direccion: "", 
+            obraSocial: pInfo.obra_social || pBorrador.obra_social || "", 
+            numeroAfiliado: pInfo.nro_afiliado || pBorrador.nro_afiliado || "", 
             fechaRegistro: "", observaciones: ""
           })
 
@@ -218,8 +221,13 @@ function PaginaEditarHistoria() {
       nivel_criticidad: formData.nivelCriticidad, 
       
       paciente: {
-        nombre: paciente ? `${paciente.apellido}, ${paciente.nombre}` : "",
+        nombre: paciente
+          ? (paciente.apellido && paciente.nombre
+              ? `${paciente.apellido}, ${paciente.nombre}`
+              : (paciente.apellido || paciente.nombre || ""))
+          : "",
         dni: paciente?.dni,
+        sexo: paciente?.sexo || null,
         obra_social: paciente?.obraSocial,
         nro_afiliado: paciente?.numeroAfiliado,
         fecha_nacimiento: paciente?.fechaNacimiento
@@ -341,7 +349,9 @@ function PaginaEditarHistoria() {
             </Button>
             <div>
               <h1 className="text-2xl font-bold">Editar Historia Clínica</h1>
-              <p className="text-muted-foreground">Paciente: {paciente.apellido}, {paciente.nombre}</p>
+              <p className="text-muted-foreground">
+                Paciente: {paciente.apellido && paciente.nombre ? `${paciente.apellido}, ${paciente.nombre}` : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+              </p>
             </div>
           </div>
 
@@ -350,13 +360,51 @@ function PaginaEditarHistoria() {
             <div className="lg:col-span-2 space-y-6">
               
               <Card>
-                <CardHeader>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
                   <CardTitle className="flex items-center gap-2"><User className="h-5 w-5" />Datos Generales</CardTitle>
+                  {paciente.dni && paciente.dni.replace(/\D/g, "").length >= 6 ? (
+                    <Button variant="outline" size="sm" type="button" asChild>
+                      <a href={`/pacientes/editar?id=${encodeURIComponent(paciente.dni.replace(/\D/g, ""))}`}>
+                        <Edit className="mr-2 h-4 w-4" /> Editar datos del paciente
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button variant="outline" size="sm" type="button" asChild>
+                      <a href="/pacientes/nuevo">
+                        <Plus className="mr-2 h-4 w-4" /> Crear ficha de paciente
+                      </a>
+                    </Button>
+                  )}
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
-                    <Label htmlFor="fecha">Fecha de Emisión *</Label>
+                    <Label htmlFor="fecha">Fecha de Consulta / Emisión *</Label>
                     <Input id="fecha" type="date" value={formData.fecha} onChange={handleChange} required />
+                  </div>
+                  <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                    <p className="font-medium text-foreground">
+                      {paciente.apellido && paciente.nombre
+                        ? `${paciente.apellido}, ${paciente.nombre}`
+                        : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+                    </p>
+                    {paciente.dni && paciente.dni.replace(/\D/g, "").length >= 6 ? (
+                      <p className="text-xs text-muted-foreground font-mono">
+                        DNI: {paciente.dni} {paciente.obraSocial ? `· ${paciente.obraSocial}` : ""}
+                      </p>
+                    ) : (
+                      <div className="pt-1 space-y-1">
+                        <Label htmlFor="pac_dni_link" className="text-xs text-amber-800">
+                          Sin DNI asignado (ingresalo para vincular o editar su ficha)
+                        </Label>
+                        <Input
+                          id="pac_dni_link"
+                          className="h-8 bg-white font-mono text-xs"
+                          value={paciente.dni || ""}
+                          onChange={(e) => setPaciente((prev) => (prev ? { ...prev, dni: e.target.value } : prev))}
+                          placeholder="Ej: 30123456"
+                        />
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -477,17 +525,6 @@ function PaginaEditarHistoria() {
                       <SelectContent>
                         <SelectItem value="pendiente_validacion">Pendiente</SelectItem>
                         <SelectItem value="validada">Validada</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Select value={formData.nivelCriticidad} onValueChange={(v) => handleSelectChange("nivelCriticidad", v)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="bajo">Bajo</SelectItem>
-                        <SelectItem value="medio">Medio</SelectItem>
-                        <SelectItem value="alto">Alto</SelectItem>
-                        <SelectItem value="critico">Crítico</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

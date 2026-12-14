@@ -6,6 +6,8 @@ export interface PacienteBackend {
   nombre: string;
   dni: string;
   fecha_nacimiento: string | null;
+  sexo?: "F" | "M" | null;
+  sexo_origen?: "confirmado" | "presunto" | null;
   obra_social: string | null;
   nro_afiliado: string | null;
   ultima_actualizacion?: string;
@@ -104,6 +106,19 @@ export async function updatePaciente(id: string, data: Partial<PacienteBackend>)
 }
 
 
+
+export async function fusionarPacientes(idOrigen: string, idDestino: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${API_URL}/pacientes/${encodeURIComponent(idOrigen)}/fusionar/${encodeURIComponent(idDestino)}`,
+      { method: "POST" }
+    );
+    return res.ok;
+  } catch (error) {
+    console.error("Error fusionando pacientes:", error);
+    return false;
+  }
+}
 
 export async function createPaciente(data: Partial<PacienteBackend>): Promise<PacienteBackend | null> {
   try {

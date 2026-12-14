@@ -1,17 +1,39 @@
 import { MedicalLayout } from "@/components/medical-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Upload, UserPlus, BarChart3, FileText, Users, Calendar, Clock } from "lucide-react"
-import { listarHistorias, type HistoriaResumen } from "@/lib/api-historias"
+import { Badge } from "@/components/ui/badge"
+import { Upload, UserPlus, BarChart3, FileText, Users, Calendar, Clock, AlertTriangle, ArrowRight } from "lucide-react"
+import { BASE_URL, listarHistorias, type HistoriaResumen } from "@/lib/api-historias"
+
+type AlertaClinica = {
+  dni: string;
+  nombre: string;
+  motivos: string[];
+  ultimo_edss: number | null;
+  ultima_consulta: string | null;
+  switches_dmt: number;
+};
 
 export const dynamic = 'force-dynamic'
 
 export default async function Dashboard() {
   let historias: HistoriaResumen[] = [];
+  let alertasClinicas: AlertaClinica[] = [];
   try {
     historias = await listarHistorias();
   } catch (error) {
     console.error("Error cargando el dashboard:", error);
+  }
+  try {
+    const resRep = await fetch(`${BASE_URL}/reportes/general`, { cache: "no-store" });
+    if (resRep.ok) {
+      const repJson = await resRep.json();
+      if (Array.isArray(repJson?.alertas_clinicas)) {
+        alertasClinicas = repJson.alertas_clinicas;
+      }
+    }
+  } catch {
+    // Fallback silencioso si el backend está offline
   }
 
   const totalHistorias = historias.length;
@@ -96,17 +118,67 @@ export default async function Dashboard() {
             </CardContent>
           </Card>
 
-          <Card className="border-2 border-dashed shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-amber-600">Pendientes</CardTitle>
-              <Clock className="h-5 w-5 text-amber-500" />
+          <a href="/historias?estado=pendiente" className="block">
+            <Card className="border-2 border-dashed shadow-sm hover:border-amber-400 transition-colors h-full">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-xs font-bold uppercase text-amber-600">Requieren Revisión</CardTitle>
+                <Clock className="h-5 w-5 text-amber-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold text-amber-600">{totalPendientes}</div>
+                <p className="mt-1 text-xs font-medium text-amber-600/80">Historias con datos faltantes</p>
+              </CardContent>
+            </Card>
+          </a>
+        </div>
+
+        {alertasClinicas.length > 0 && (
+          <Card className="border-l-4 border-l-amber-500 shadow-sm">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+              <div>
+                <CardTitle className="text-lg flex items-center gap-2 text-slate-800">
+                  <AlertTriangle className="h-5 w-5 text-amber-600" />
+                  Pacientes con Alertas Clínicas Recientes ({alertasClinicas.length})
+                </CardTitle>
+                <CardDescription>
+                  Señales de actividad en RMN reciente, progresión EDSS, brotes o múltiples cambios de DMT.
+                </CardDescription>
+              </div>
+              <Button variant="outline" size="sm" asChild>
+                <a href="/analisis">Ver todos</a>
+              </Button>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-amber-600">{totalPendientes}</div>
-              <p className="mt-1 text-[10px] font-medium text-amber-600/70">Requieren validación</p>
+              <div className="divide-y">
+                {alertasClinicas.slice(0, 6).map((alerta) => (
+                  <div key={alerta.dni} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-800">
+                        {alerta.nombre}{" "}
+                        <span className="text-xs font-mono font-normal text-muted-foreground">DNI {alerta.dni}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {alerta.motivos.map((m) => (
+                          <Badge key={m} variant="outline" className="text-xs bg-amber-50 text-amber-800 border-amber-200">
+                            {m}
+                          </Badge>
+                        ))}
+                        {alerta.ultimo_edss !== null && (
+                          <Badge variant="secondary" className="text-xs">EDSS {alerta.ultimo_edss.toFixed(1)}</Badge>
+                        )}
+                      </div>
+                    </div>
+                    <Button variant="ghost" size="sm" className="shrink-0 text-[#003e66]" asChild>
+                      <a href={`/analisis/detalle?id=${alerta.dni}`}>
+                        Ver Análisis <ArrowRight className="ml-1 h-4 w-4" />
+                      </a>
+                    </Button>
+                  </div>
+                ))}
+              </div>
             </CardContent>
           </Card>
-        </div>
+        )}
 
         <div className="grid grid-cols-1 gap-6">
           <Card className="shadow-sm">

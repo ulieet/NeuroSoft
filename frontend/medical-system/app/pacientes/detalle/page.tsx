@@ -30,16 +30,39 @@ import {
 } from "@/lib/api-pacientes"
 
 import { eliminarHistoriaRemota } from "@/lib/api-historias"
+import { useToast } from "@/components/ui/use-toast"
 
 const formatearFechaVista = (fechaStr?: string | null) => {
   if (!fechaStr) return "-";
   if (fechaStr.includes("-")) {
-    const partes = fechaStr.split("-");
+    const partes = fechaStr.split("T")[0].split("-");
     if (partes.length === 3 && partes[0].length === 4) {
       return `${partes[2]}/${partes[1]}/${partes[0]}`;
     }
   }
   return fechaStr;
+};
+
+const calcularEdad = (fechaStr?: string | null): number | null => {
+  if (!fechaStr) return null;
+  const limpia = fechaStr.trim().split("T")[0];
+  let y: number, m: number, d: number;
+  const iso = limpia.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const latam = limpia.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (iso) {
+    y = Number(iso[1]); m = Number(iso[2]); d = Number(iso[3]);
+  } else if (latam) {
+    d = Number(latam[1]); m = Number(latam[2]); y = Number(latam[3]);
+  } else {
+    return null;
+  }
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - y;
+  const diffMes = hoy.getMonth() + 1 - m;
+  if (diffMes < 0 || (diffMes === 0 && hoy.getDate() < d)) {
+    edad--;
+  }
+  return edad >= 0 && edad < 130 ? edad : null;
 };
 
 export default function PaginaDetallePacienteSuspense() {
@@ -59,6 +82,7 @@ export default function PaginaDetallePacienteSuspense() {
 function PaginaDetallePaciente() {
   const searchParams = useSearchParams()
   const router = useRouter()
+  const { toast } = useToast()
   const patientId = searchParams.get("id")
 
   const [paciente, setPaciente] = useState<PacienteBackend | null>(null)
@@ -105,13 +129,14 @@ function PaginaDetallePaciente() {
       }
       const exito = await eliminarPacienteRemoto(paciente.id)
       if (exito) {
+        toast({ title: "Paciente eliminado", description: "El paciente y sus historias fueron eliminados." })
         router.push("/pacientes") 
       } else {
-        alert("No se pudo eliminar el paciente del servidor.")
+        toast({ title: "Error al eliminar", description: "No se pudo eliminar el paciente del servidor.", variant: "destructive" })
       }
     } catch (error) {
       console.error(error)
-      alert("Ocurrió un error inesperado.")
+      toast({ title: "Error inesperado", description: "Ocurrió un error al eliminar el paciente.", variant: "destructive" })
     } finally {
       setIsDeleting(false)
     }
@@ -151,7 +176,7 @@ function PaginaDetallePaciente() {
     <MedicalLayout currentPage="pacientes">
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="sm" onClick={() => router.back()}>
+          <Button variant="ghost" size="sm" onClick={() => router.push("/pacientes")} title="Volver al listado de pacientes">
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div className="flex-1">
@@ -180,7 +205,31 @@ function PaginaDetallePaciente() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Nacimiento</p>
-                    <p>{formatearFechaVista(paciente.fecha_nacimiento)}</p>
+                    <p>
+                      {formatearFechaVista(paciente.fecha_nacimiento)}
+                      {(() => {
+                        const edad = calcularEdad(paciente.fecha_nacimiento);
+                        return edad !== null ? (
+                          <span className="ml-1.5 text-muted-foreground">({edad} años)</span>
+                        ) : null;
+                      })()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Género</p>
+                    <div className="mt-0.5">
+                      {!paciente.sexo ? (
+                        <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-normal">
+                          Pendiente de definir
+                        </Badge>
+                      ) : paciente.sexo_origen === "presunto" ? (
+                        <Badge variant="outline" className="border-dashed border-slate-300 text-slate-700 bg-slate-50 font-normal">
+                          {paciente.sexo === "F" ? "Femenino" : "Masculino"} (presunto)
+                        </Badge>
+                      ) : (
+                        <p>{paciente.sexo === "F" ? "Femenino" : "Masculino"}</p>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Actualizado</p>

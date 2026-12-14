@@ -18,6 +18,8 @@ export type PacienteResumen = {
 export type HistoriaResumen = {
   id: string;
   estado: string;
+  auto_validada?: boolean;
+  alertas_validacion?: string[];
   paciente?: PacienteResumen;
   diagnostico?: string | null;
   diagnostico_presunto?: string | null;

@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/components/ui/use-toast"
+import { useAppDialog } from "@/components/app-dialog-provider"
 import { 
   ArrowLeft, 
   Edit, 
@@ -53,7 +54,12 @@ import {
 } from "@/lib/almacen-datos"
 
 import { BASE_URL, eliminarHistoriaRemota } from "@/lib/api-historias"
-import { getPaciente as getPacienteAPI } from "@/lib/api-pacientes" // Importamos para buscar el perfil completo
+import {
+  getPaciente as getPacienteAPI,
+  getHistoriasDePaciente,
+  eliminarPacienteRemoto,
+  normalizarDni,
+} from "@/lib/api-pacientes" // Importamos para buscar el perfil completo
 
 // --- HELPERS DE FORMATO ---
 const formatearFechaVista = (fechaStr?: string | null) => {
@@ -191,7 +197,8 @@ function PaginaDetalleHistoria() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const historiaId = searchParams.get("id")
-  const { toast } = useToast() 
+  const { toast } = useToast()
+  const dialog = useAppDialog() 
 
   const [historia, setHistoria] = useState<HistoriaClinica | null>(null)
   const [paciente, setPaciente] = useState<Paciente | null>(null)
@@ -248,7 +255,7 @@ function PaginaDetalleHistoria() {
               apellido: pNombre.includes(",") ? (pNombre.split(",")[0]?.trim() || "") : "",
               dni: perfilRemoto.dni || "",
               fechaNacimiento: perfilRemoto.fecha_nacimiento || "",
-              sexo: "", telefono: "", email: "", direccion: "",
+              sexo: perfilRemoto.sexo || pInfo.sexo || "", telefono: "", email: "", direccion: "",
               obraSocial: perfilRemoto.obra_social || "",
               numeroAfiliado: perfilRemoto.nro_afiliado || "",
               fechaRegistro: "", observaciones: ""
@@ -359,7 +366,39 @@ function PaginaDetalleHistoria() {
     setEstaEliminando(true);
     try {
       await eliminarHistoriaRemota(historiaId);
-      toast({ title: "Historia eliminada", description: "Registro borrado correctamente." });
+
+      const dniPaciente = normalizarDni(paciente?.dni || paciente?.id);
+      let pacienteEliminado = false;
+      if (dniPaciente) {
+        try {
+          const [restantes, pacienteMaestro] = await Promise.all([
+            getHistoriasDePaciente(dniPaciente),
+            getPacienteAPI(dniPaciente),
+          ]);
+          if (pacienteMaestro && restantes.length === 0) {
+            const nombreMostrar = (pacienteMaestro.nombre || [paciente?.apellido, paciente?.nombre].filter(Boolean).join(", ") || "este paciente").replace(/,\s*$/, "");
+            const borrarPac = await dialog.confirm({
+              title: "Paciente sin historias clínicas",
+              description: `El paciente ${nombreMostrar} (DNI ${pacienteMaestro.dni || dniPaciente}) se quedó sin historias clínicas.\n\n¿Deseas eliminar también al paciente?`,
+              confirmLabel: "Eliminar paciente",
+              cancelLabel: "Conservar paciente",
+              variant: "destructive",
+            });
+            if (borrarPac) {
+              pacienteEliminado = await eliminarPacienteRemoto(pacienteMaestro.id || dniPaciente);
+            }
+          }
+        } catch (err) {
+          console.warn("No se pudo verificar historias restantes del paciente:", err);
+        }
+      }
+
+      toast({
+        title: pacienteEliminado ? "Historia y paciente eliminados" : "Historia eliminada",
+        description: pacienteEliminado
+          ? "Se eliminaron la última historia clínica y el registro del paciente."
+          : "Registro borrado correctamente.",
+      });
       router.push(`/historias`);
     } catch (error) { toast({ title: "Error", description: "No se pudo eliminar.", variant: "destructive" }); }
     finally { setEstaEliminando(false); }
@@ -381,10 +420,14 @@ function PaginaDetalleHistoria() {
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-4">
-            <Button variant="ghost" size="sm" onClick={() => router.back()}><ArrowLeft className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="sm" onClick={() => router.push("/historias")} title="Volver al listado de historias">
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
             <div className="flex-1">
               <h1 className="text-2xl font-bold text-balance">Resumen de Historia Clínica</h1>
-              <p className="text-muted-foreground">Paciente: {paciente.apellido}{paciente.nombre ? `, ${paciente.nombre}` : ""}</p>
+              <p className="text-muted-foreground">
+                Paciente: {paciente.apellido && paciente.nombre ? `${paciente.apellido}, ${paciente.nombre}` : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+              </p>
               <p className="text-sm text-muted-foreground">Fecha de Consulta: {formatearFechaVista(historia.fecha)}</p>
             </div>
           </div>
@@ -430,9 +473,17 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle>Datos del Paciente</CardTitle></CardHeader>
               <CardContent className="space-y-3">
-                <div className="font-semibold text-lg">{paciente.apellido} {paciente.nombre ? ", " + paciente.nombre : ""}</div>
+                <div className="font-semibold text-lg">
+                  {paciente.apellido && paciente.nombre ? `${paciente.apellido}, ${paciente.nombre}` : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                     <div><span className="font-bold text-foreground">DNI:</span> <span className="font-mono ml-1">{mostrarDato(paciente.dni)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">Género:</span>{" "}
+                      <span className="ml-1">
+                        {paciente.sexo === "F" ? "Femenino" : paciente.sexo === "M" ? "Masculino" : "Sin definir"}
+                      </span>
+                    </div>
                     <div><span className="font-bold text-foreground">Nacimiento:</span> <span className="ml-1">{formatearFechaVista(paciente.fechaNacimiento)}</span></div>
                     <div><span className="font-bold text-foreground">Edad:</span> <span className="ml-1">{obtenerEdadPaciente(paciente.fechaNacimiento)} años</span></div>
                     <div><span className="font-bold text-foreground">Obra Social:</span> <span className="ml-1">{mostrarDato(paciente.obraSocial)}</span></div>
@@ -536,7 +587,30 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle className="flex items-center gap-2"><Stethoscope className="h-5 w-5" />Consulta</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                <div><p className="text-sm font-medium text-muted-foreground">Estado</p>{getEstadoBadge(historia.estado)}</div>
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-muted-foreground">Estado</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {getEstadoBadge(historia.estado)}
+                  </div>
+                  {historia.estado !== "validada" &&
+                    Array.isArray(datosBackendOriginales?.alertas_validacion) &&
+                    datosBackendOriginales.alertas_validacion.length > 0 && (
+                      <div className="pt-1 space-y-1.5">
+                        <p className="text-xs font-medium text-amber-800">Datos faltantes para validar:</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {datosBackendOriginales.alertas_validacion.map((alerta: string) => (
+                            <Badge
+                              key={alerta}
+                              variant="outline"
+                              className="text-xs bg-amber-50 text-amber-800 border-amber-200 font-normal"
+                            >
+                              {alerta}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                </div>
               </CardContent>
             </Card>
 

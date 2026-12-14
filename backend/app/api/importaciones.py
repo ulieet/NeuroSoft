@@ -141,7 +141,17 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                 print(f"[JOB LOG {job_id}] Extracción NLP completada en {t_nlp_elapsed}s.")
                 
                 if borrador.get("paciente"):
-                    patient_service.upsert_paciente_from_nlp(borrador["paciente"])
+                    if not borrador["paciente"].get("dni"):
+                        resolved_dni = patient_service.resolve_dni_from_master(borrador["paciente"])
+                        if resolved_dni:
+                            borrador["paciente"]["dni"] = resolved_dni
+                    pac_maestro = patient_service.upsert_paciente_from_nlp(borrador["paciente"])
+                    if pac_maestro:
+                        if pac_maestro.get("sexo") and not borrador["paciente"].get("sexo"):
+                            borrador["paciente"]["sexo"] = pac_maestro["sexo"]
+                        nom_actual = str(borrador["paciente"].get("nombre") or "").strip()
+                        if (not nom_actual or "desconocido" in nom_actual.lower()) and pac_maestro.get("nombre"):
+                            borrador["paciente"]["nombre"] = pac_maestro["nombre"]
                     print(f"[JOB LOG {job_id}] Paciente maestro actualizado/creado.")
                     
                 dedup_key = build_dedup_key(borrador)
@@ -162,21 +172,28 @@ def procesar_job_lote_bg(job_id: str, upload_dir_for_job: str, files_metadata: l
                     save_job_status(job_state)
                     continue
 
+                alertas = nlp_service.evaluate_quality_alerts(borrador)
+                estado_inicial = "validada" if not alertas else "pendiente_validacion"
+
                 historia = {
                     "id": ts + "_" + random_suffix,
-                    "estado": "pendiente_validacion",
+                    "estado": estado_inicial,
+                    "auto_validada": len(alertas) == 0,
+                    "alertas_validacion": alertas,
                     "dedup_key": dedup_key,
                     "borrador": borrador,
                     "validada": None
                 }
 
                 storage_service.save_historia(historia, data_dir=DATA_DIR)
-                print(f"[JOB LOG {job_id}] Historia clínica persistida (ID: {historia['id']})")
+                print(f"[JOB LOG {job_id}] Historia clínica persistida (ID: {historia['id']}, estado: {estado_inicial})")
                     
                 summary = {
                     "paciente": borrador.get("paciente", {}).get("nombre") or "No detectado",
                     "fecha": borrador.get("consulta", {}).get("fecha") or "No detectada",
-                    "diagnostico": borrador.get("enfermedad", {}).get("diagnostico") or "No detectado"
+                    "diagnostico": borrador.get("enfermedad", {}).get("diagnostico") or "No detectado",
+                    "estado": estado_inicial,
+                    "alertas": alertas,
                 }
                 job_state["successes"][orig_filename] = summary
                 
@@ -239,7 +256,17 @@ async def importar_historia(
 
     try:
         if borrador.get("paciente"):
-            patient_service.upsert_paciente_from_nlp(borrador["paciente"])
+            if not borrador["paciente"].get("dni"):
+                resolved_dni = patient_service.resolve_dni_from_master(borrador["paciente"])
+                if resolved_dni:
+                    borrador["paciente"]["dni"] = resolved_dni
+            pac_maestro = patient_service.upsert_paciente_from_nlp(borrador["paciente"])
+            if pac_maestro:
+                if pac_maestro.get("sexo") and not borrador["paciente"].get("sexo"):
+                    borrador["paciente"]["sexo"] = pac_maestro["sexo"]
+                nom_actual = str(borrador["paciente"].get("nombre") or "").strip()
+                if (not nom_actual or "desconocido" in nom_actual.lower()) and pac_maestro.get("nombre"):
+                    borrador["paciente"]["nombre"] = pac_maestro["nombre"]
     except Exception as e:
         print(f"Advertencia: No se pudo guardar el paciente maestro: {e}")
 
@@ -252,9 +279,14 @@ async def importar_historia(
             detail="Este documento exacto ya fue importado previamente."
         )
 
+    alertas = nlp_service.evaluate_quality_alerts(borrador)
+    estado_inicial = "validada" if not alertas else "pendiente_validacion"
+
     historia = {
         "id": ts + "_" + random_suffix,
-        "estado": "pendiente_validacion",
+        "estado": estado_inicial,
+        "auto_validada": len(alertas) == 0,
+        "alertas_validacion": alertas,
         "dedup_key": dedup_key,
         "borrador": borrador,
         "validada": None
@@ -265,7 +297,9 @@ async def importar_historia(
     return {
         "id_importacion": historia["id"],
         "nombre_archivo": new_filename,
-        "estado": "pendiente_validacion",
+        "estado": estado_inicial,
+        "auto_validada": len(alertas) == 0,
+        "alertas_validacion": alertas,
         "borrador": borrador
     }
 

@@ -18,6 +18,21 @@ type MotivoDMTEntry = { motivo: string; porcentaje: number; color: string };
 type SoporteEntry = { name: string; value: number; color: string };
 type FormaTerapiaEntry = { forma: string; alta_eficacia: number; moderada: number; sin_tratamiento: number; };
 
+interface GeneroResumen {
+  pacientes: number;
+  pacientes_em: number;
+  edad_media_diagnostico: number | null;
+  edad_media_actual: number | null;
+  edss_promedio: number | null;
+  neda3_porcentaje: number | null;
+  neda3_evaluables: number;
+  arr_promedio: number | null;
+  dmt_alta_eficacia: number;
+  dmt_moderada: number;
+  sin_tratamiento: number;
+  formas: Record<string, number>;
+}
+
 interface GeneralReportData {
   resumen_general: {
     total_pacientes: number;
@@ -29,6 +44,9 @@ interface GeneralReportData {
   };
   kpis_em: {
     pacientes_neda3: number;
+    neda3_estables?: number;
+    neda3_evaluables?: number;
+    neda3_actividad_desglose?: { rmn: number; brotes: number; edss: number };
     arr_promedio: number;
     tiempo_a_edss_6_0_promedio: number | null;
     porcentaje_boc_positivas: number;
@@ -48,6 +66,17 @@ interface GeneralReportData {
     actividad_rmn_bianual: { periodo: string; activos: number; inactivos: number }[];
   };
   tratamiento_soporte: SoporteEntry[];
+  analisis_por_genero?: {
+    ratio_fm: string | null;
+    totales: { F: number; M: number; sin_definir: number };
+    por_genero: { F?: GeneroResumen; M?: GeneroResumen };
+    mujeres_edad_fertil: {
+      total: number;
+      con_dmt_alta_eficacia: number;
+      con_dmt_moderada: number;
+      con_terapia_riesgo_gestacional: number;
+    };
+  };
 }
 
 export default function ReportesPage() {
@@ -107,6 +136,15 @@ export default function ReportesPage() {
     );
   }
 
+  const nedaPct = generalData.kpis_em.pacientes_neda3 * 100;
+  const nedaTheme =
+    nedaPct >= 60
+      ? { card: "bg-green-50/50 border-green-200", title: "text-green-700", icon: "text-green-500", sub: "text-green-700/80" }
+      : nedaPct >= 40
+        ? { card: "bg-amber-50/50 border-amber-200", title: "text-amber-700", icon: "text-amber-500", sub: "text-amber-700/80" }
+        : { card: "bg-red-50/50 border-red-200", title: "text-red-700", icon: "text-red-500", sub: "text-red-700/80" };
+  const desglose = generalData.kpis_em.neda3_actividad_desglose;
+
   return (
     <MedicalLayout currentPage="reportes">
       <div className="space-y-8 animate-in fade-in duration-700">
@@ -114,7 +152,10 @@ export default function ReportesPage() {
           <div>
             <h1 className="text-3xl font-bold text-[#003e66]">Reportes Generales de Cohorte</h1>
             <p className="text-muted-foreground mt-2">
-              Basado en {generalData.resumen_general.historias_registradas} historias de {generalData.resumen_general.total_pacientes} pacientes únicos.
+              Basado en {generalData.resumen_general.historias_registradas} historias de {generalData.resumen_general.total_pacientes} pacientes únicos
+              {generalData.resumen_general.pacientes_em !== undefined
+                ? ` (${generalData.resumen_general.pacientes_em} con Esclerosis Múltiple).`
+                : "."}
             </p>
           </div>
           <Button variant="outline" onClick={() => window.print()}>
@@ -122,48 +163,78 @@ export default function ReportesPage() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <Card className="py-4 gap-2 justify-between">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">Muestra</CardTitle>
               <Users className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-1">
               <div className="text-2xl font-bold">{generalData.resumen_general.total_pacientes}</div>
-              <p className="text-[10px] text-muted-foreground">Pacientes procesados</p>
+              <p className="text-xs text-muted-foreground leading-snug">
+                {generalData.resumen_general.pacientes_em !== undefined
+                  ? `${generalData.resumen_general.pacientes_em} con EM · ~${generalData.resumen_general.porcentaje_femenino}% fem.`
+                  : `~${generalData.resumen_general.porcentaje_femenino}% femenino`}
+              </p>
             </CardContent>
           </Card>
 
-          <Card className="bg-green-50/50 border-green-100">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-green-700">Estabilidad NEDA-3</CardTitle>
-              <FlaskConical className="h-4 w-4 text-green-500" />
+          <Card className={`${nedaTheme.card} py-4 gap-2 justify-between`} title="NEDA-3: sin brotes clínicos, progresión EDSS ni actividad en RMN">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
+              <CardTitle className={`text-xs font-bold uppercase ${nedaTheme.title}`}>Estabilidad NEDA-3</CardTitle>
+              <FlaskConical className={`h-4 w-4 ${nedaTheme.icon}`} />
             </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-green-700">{(generalData.kpis_em.pacientes_neda3 * 100).toFixed(1)}%</div>
-              <p className="text-[10px] text-green-600">Sin actividad detectada</p>
+            <CardContent className="space-y-1">
+              <div className={`text-2xl font-bold ${nedaTheme.title}`}>{nedaPct.toFixed(1)}%</div>
+              <p className={`text-xs font-medium leading-snug ${nedaTheme.sub}`}>
+                {generalData.kpis_em.neda3_evaluables
+                  ? `${generalData.kpis_em.neda3_estables ?? 0} de ${generalData.kpis_em.neda3_evaluables} EM estables`
+                  : "Sin actividad detectada"}
+              </p>
+              {desglose && (desglose.rmn > 0 || desglose.brotes > 0 || desglose.edss > 0) && (
+                <p className="text-xs text-muted-foreground leading-snug">
+                  Actividad: {desglose.rmn} RMN · {desglose.brotes} brotes · {desglose.edss} EDSS
+                </p>
+              )}
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <Card className="py-4 gap-2 justify-between">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ARR Cohorte</CardTitle>
               <TrendingUp className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-1">
               <div className="text-2xl font-bold">{generalData.kpis_em.arr_promedio.toFixed(2)}</div>
-              <p className="text-[10px] text-muted-foreground">Tasa recaídas promedio</p>
+              <p className="text-xs text-muted-foreground leading-snug">Tasa anualizada de recaídas (EM)</p>
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <Card className="py-4 gap-2 justify-between">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">Media Diagnóstico</CardTitle>
               <Clock className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-1">
               <div className="text-2xl font-bold">{generalData.resumen_general.promedio_edad_diagnostico} años</div>
-              <p className="text-[10px] text-muted-foreground">Edad al inicio de síntomas</p>
+              <p className="text-xs text-muted-foreground leading-snug">
+                Al debut · Actual: {generalData.resumen_general.promedio_edad_actual} años
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="py-4 gap-2 justify-between">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
+              <CardTitle className="text-xs font-bold uppercase text-muted-foreground">Tiempo a EDSS 6.0</CardTitle>
+              <Activity className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent className="space-y-1">
+              <div className="text-2xl font-bold">
+                {generalData.kpis_em.tiempo_a_edss_6_0_promedio !== null
+                  ? `${generalData.kpis_em.tiempo_a_edss_6_0_promedio} años`
+                  : "Sin datos"}
+              </div>
+              <p className="text-xs text-muted-foreground leading-snug">Promedio desde inicio de síntomas</p>
             </CardContent>
           </Card>
         </div>
@@ -268,6 +339,119 @@ export default function ReportesPage() {
             </CardContent>
           </Card>
         </div>
+
+        {generalData.analisis_por_genero && (
+          <Card>
+            <CardHeader>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <CardTitle className="text-lg flex items-center gap-2 text-slate-700">
+                  <Users className="h-5 w-5 text-[#003e66]" /> Análisis Clínico por Género
+                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {generalData.analisis_por_genero.ratio_fm && (
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 font-semibold text-[#003e66]">
+                      Ratio F:M {generalData.analisis_por_genero.ratio_fm}
+                    </span>
+                  )}
+                  <span className="px-2.5 py-1 rounded-full bg-pink-50 text-pink-800 font-medium">
+                    Femenino: {generalData.analisis_por_genero.totales.F}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 font-medium">
+                    Masculino: {generalData.analisis_por_genero.totales.M}
+                  </span>
+                  {generalData.analisis_por_genero.totales.sin_definir > 0 && (
+                    <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-medium">
+                      Sin definir: {generalData.analisis_por_genero.totales.sin_definir}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {(["F", "M"] as const).map((gKey) => {
+                  const info = generalData.analisis_por_genero?.por_genero?.[gKey];
+                  if (!info) return null;
+                  const esFem = gKey === "F";
+                  return (
+                    <div
+                      key={gKey}
+                      className={`rounded-lg border p-4 space-y-3 ${
+                        esFem ? "border-pink-200/70 bg-pink-50/20" : "border-sky-200/70 bg-sky-50/20"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-semibold text-slate-800">
+                          {esFem ? "Femenino" : "Masculino"}
+                        </h3>
+                        <span className="text-xs text-muted-foreground">
+                          {info.pacientes} pacientes ({info.pacientes_em} EM)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 text-sm">
+                        <div>
+                          <p className="text-[11px] text-muted-foreground">Edad debut / actual</p>
+                          <p className="font-semibold">
+                            {info.edad_media_diagnostico !== null ? `${info.edad_media_diagnostico} a` : "—"}
+                            {" / "}
+                            {info.edad_media_actual !== null ? `${info.edad_media_actual} a` : "—"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-muted-foreground">EDSS promedio</p>
+                          <p className="font-semibold">
+                            {info.edss_promedio !== null ? info.edss_promedio.toFixed(1) : "Sin datos"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-muted-foreground">NEDA-3</p>
+                          <p className="font-semibold">
+                            {info.neda3_porcentaje !== null
+                              ? `${info.neda3_porcentaje}% (${info.neda3_evaluables} eval.)`
+                              : "Sin datos"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-muted-foreground">ARR promedio</p>
+                          <p className="font-semibold">
+                            {info.arr_promedio !== null ? info.arr_promedio.toFixed(2) : "—"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-2 border-t text-xs flex flex-wrap gap-2 text-slate-600">
+                        <span className="px-2 py-0.5 rounded bg-white border">
+                          Alta eficacia: <strong>{info.dmt_alta_eficacia}</strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white border">
+                          Moderada: <strong>{info.dmt_moderada}</strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white border">
+                          Sin DMT: <strong>{info.sin_tratamiento}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-lg border border-amber-200/80 bg-amber-50/40 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">
+                    Mujeres en Edad Fértil (18–45 años) en Cohorte EM: {generalData.analisis_por_genero.mujeres_edad_fertil.total}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Alta eficacia: {generalData.analisis_por_genero.mujeres_edad_fertil.con_dmt_alta_eficacia} ·
+                    Moderada: {generalData.analisis_por_genero.mujeres_edad_fertil.con_dmt_moderada}
+                  </p>
+                </div>
+                <div className="text-xs font-medium px-3 py-1.5 rounded-md bg-white border border-amber-300 text-amber-900">
+                  Terapia con precaución gestacional (Fingolimod / Teriflunomida / Cladribina):{" "}
+                  <strong>{generalData.analisis_por_genero.mujeres_edad_fertil.con_terapia_riesgo_gestacional}</strong>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card>

@@ -4,7 +4,7 @@ import shutil
 import uuid
 from typing import List, Dict, Any, Optional
 from fastapi.responses import FileResponse
-from app.services import profile_service, storage_service
+from app.services import nlp_service, patient_service, profile_service, storage_service
 
 DATA_DIR = "./data/historias"
 UPLOAD_DIR = "./uploads"  
@@ -34,9 +34,34 @@ def crear_historia(historia: Dict[str, Any] = Body(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al guardar historia: {str(e)}")
 
+def _compute_alertas_vigentes(data_ref: Dict[str, Any], pac_maestro: Optional[Dict[str, Any]] = None) -> List[str]:
+    if not isinstance(data_ref, dict):
+        return nlp_service.evaluate_quality_alerts(data_ref)
+    if isinstance(pac_maestro, dict):
+        pac_orig = data_ref.get("paciente") if isinstance(data_ref.get("paciente"), dict) else {}
+        pac_merged = dict(pac_orig)
+        changed = False
+        if pac_maestro.get("sexo") and not pac_merged.get("sexo"):
+            pac_merged["sexo"] = pac_maestro["sexo"]
+            changed = True
+        nom_orig = str(pac_merged.get("nombre") or "").strip()
+        nom_m = str(pac_maestro.get("nombre") or "").strip()
+        if (not nom_orig or "desconocido" in nom_orig.lower()) and nom_m and "desconocido" not in nom_m.lower():
+            pac_merged["nombre"] = nom_m
+            changed = True
+        if changed:
+            data_ref = {**data_ref, "paciente": pac_merged}
+    return nlp_service.evaluate_quality_alerts(data_ref)
+
+
 @router.get("/historias", summary="Listar historias clínicas")
 def listar_historias(dni: Optional[str] = None, include_data: bool = False):
     clean_dni_filter = "".join(filter(str.isdigit, str(dni))) if dni else ""
+    pacientes_maestro = {
+        storage_service.clean_dni(p.get("dni") or p.get("id")): p
+        for p in patient_service.get_all_pacientes()
+        if isinstance(p, dict) and storage_service.clean_dni(p.get("dni") or p.get("id"))
+    }
     items: List[Dict[str, Any]] = []
     for h in storage_service.list_all_historias(data_dir=DATA_DIR):
         try:
@@ -78,9 +103,24 @@ def listar_historias(dni: Optional[str] = None, include_data: bool = False):
             fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
             edss_final = enf.get("edss") if enf.get("edss") is not None else h.get("escalaEDSS")
 
+            estado_actual = h.get("estado", "pendiente")
+            dni_item = storage_service.clean_dni(paciente_final.get("dni") or paciente_final.get("id"))
+            pac_m = pacientes_maestro.get(dni_item)
+            if isinstance(pac_m, dict) and isinstance(paciente_final, dict):
+                nom_p = str(paciente_final.get("nombre") or "").strip()
+                nom_m = str(pac_m.get("nombre") or "").strip()
+                if (not nom_p or "desconocido" in nom_p.lower()) and nom_m and "desconocido" not in nom_m.lower():
+                    paciente_final = {**paciente_final, "nombre": nom_m}
+            alertas_val = (
+                []
+                if estado_actual == "validada"
+                else _compute_alertas_vigentes(data_source, pac_m)
+            )
             item = {
                 "id": h.get("id"),
-                "estado": h.get("estado", "pendiente"),
+                "estado": estado_actual,
+                "auto_validada": bool(h.get("auto_validada", False)),
+                "alertas_validacion": alertas_val,
                 "nivel_criticidad": h.get("nivel_criticidad", "medio"),
                 "paciente": paciente_final,
                 "diagnostico": diagnostico_final,
@@ -143,9 +183,21 @@ def obtener_borrador(id_historia: str):
             "validada": None
         }
 
+    estado_actual = h.get("estado", "pendiente")
+    data_ref = h.get("validada") or h.get("borrador") or {}
+    pac_ref = data_ref.get("paciente") if isinstance(data_ref, dict) and isinstance(data_ref.get("paciente"), dict) else {}
+    dni_ref = storage_service.clean_dni(pac_ref.get("dni") or pac_ref.get("id"))
+    pac_maestro = patient_service.get_paciente_by_id(dni_ref) if dni_ref else None
+    alertas_val = (
+        []
+        if estado_actual == "validada"
+        else _compute_alertas_vigentes(data_ref, pac_maestro)
+    )
     return {
         "id": h["id"],
-        "estado": h.get("estado", "pendiente"),
+        "estado": estado_actual,
+        "auto_validada": bool(h.get("auto_validada", False)),
+        "alertas_validacion": alertas_val,
         "nivel_criticidad": h.get("nivel_criticidad", "medio"),
         "borrador": h.get("borrador"),
         "validada": h.get("validada")
@@ -169,10 +221,53 @@ def validar_historia(id_historia: str, historia_validada: Dict[str, Any]):
         print(f"[WARN] Error al registrar feedback de validación: {ex}")
 
     h["validada"] = historia_validada
-    h["estado"] = historia_validada.get("estado", "validada") 
+    h["estado"] = historia_validada.get("estado", "validada")
+    h["auto_validada"] = False
+    h["alertas_validacion"] = [] if h["estado"] == "validada" else nlp_service.evaluate_quality_alerts(historia_validada)
     h["nivel_criticidad"] = historia_validada.get("nivel_criticidad", "medio")
     _save_historia(h)
-    return {"id": h["id"], "estado": h["estado"], "validada": h["validada"]}
+
+    # Si se completó un DNI (o género) al validar, actualizar maestro y vincular en bloque otras historias pendientes
+    vinculadas_en_bloque = 0
+    pac_val = historia_validada.get("paciente") if isinstance(historia_validada, dict) else None
+    if isinstance(pac_val, dict) and storage_service.clean_dni(pac_val.get("dni")):
+        try:
+            pac_maestro = patient_service.upsert_paciente_from_nlp(pac_val)
+            cid_val = storage_service.clean_dni(pac_val.get("dni"))
+            sexo_maestro = pac_maestro.get("sexo") if isinstance(pac_maestro, dict) else None
+            for otra in storage_service.list_all_historias(data_dir=DATA_DIR):
+                if otra.get("id") == h.get("id") or otra.get("estado") == "validada":
+                    continue
+                b_otra = otra.get("borrador") if isinstance(otra.get("borrador"), dict) else None
+                p_otra = b_otra.get("paciente") if b_otra and isinstance(b_otra.get("paciente"), dict) else None
+                if not p_otra:
+                    continue
+                modificada = False
+                if not storage_service.clean_dni(p_otra.get("dni")):
+                    resolved = patient_service.resolve_dni_from_master(p_otra)
+                    if resolved:
+                        p_otra["dni"] = resolved
+                        modificada = True
+                if sexo_maestro and storage_service.clean_dni(p_otra.get("dni")) == cid_val and not p_otra.get("sexo"):
+                    p_otra["sexo"] = sexo_maestro
+                    modificada = True
+                if modificada:
+                    alertas_otra = nlp_service.evaluate_quality_alerts(b_otra)
+                    otra["alertas_validacion"] = alertas_otra
+                    if not alertas_otra:
+                        otra["estado"] = "validada"
+                        otra["auto_validada"] = True
+                    storage_service.save_historia(otra, data_dir=DATA_DIR)
+                    vinculadas_en_bloque += 1
+        except Exception as ex:
+            print(f"[WARN] Error en vinculación en bloque tras validación: {ex}")
+
+    return {
+        "id": h["id"],
+        "estado": h["estado"],
+        "validada": h["validada"],
+        "vinculadas_en_bloque": vinculadas_en_bloque,
+    }
 
 @router.delete("/historias/{id_historia}", summary="Eliminar una historia clínica permanentemente")
 def eliminar_historia(id_historia: str):

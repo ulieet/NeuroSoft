@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { UserPlus, FileText, RefreshCw } from "lucide-react"
+import { UserPlus, FileText, RefreshCw, Clock } from "lucide-react"
 import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
@@ -43,9 +43,41 @@ function PaginaPacientes() {
     setSortOrder,
     limpiarFiltros,
     cargarPacientes,
-    obtenerConteoHistorias, 
+    obtenerConteoHistorias,
+    pacientesSinGenero,
     hayFiltrosActivos
   } = usePacientesListado()
+
+  const renderGeneroBadge = (sexo?: "F" | "M" | null, origen?: "confirmado" | "presunto" | null) => {
+    if (!sexo) {
+      return (
+        <Badge
+          variant="outline"
+          className="font-normal bg-amber-50 text-amber-800 border-amber-300"
+          title="No se pudo inferir el género a partir del nombre"
+        >
+          <Clock className="w-3 h-3 mr-1" /> Pendiente (sin género)
+        </Badge>
+      )
+    }
+    const label = sexo === "F" ? "Femenino" : "Masculino"
+    if (origen === "presunto") {
+      return (
+        <Badge
+          variant="outline"
+          className="font-normal border-dashed border-slate-300 text-slate-600 bg-slate-50"
+          title="Género presunto inferido por nombre (editable en la ficha)"
+        >
+          {label} <span className="ml-1 text-[10px] opacity-75">(presunto)</span>
+        </Badge>
+      )
+    }
+    return (
+      <Badge variant="outline" className="font-normal border-slate-200 text-slate-700">
+        {label}
+      </Badge>
+    )
+  }
 
   return (
     <MedicalLayout currentPage="pacientes">
@@ -79,6 +111,25 @@ function PaginaPacientes() {
           onSortOrderChange={(val) => setSortOrder(val as "asc" | "desc")}
         />
 
+        {pacientesSinGenero > 0 && filtros.genero !== "pendiente" && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>
+                Hay <strong>{pacientesSinGenero}</strong> {pacientesSinGenero === 1 ? "paciente" : "pacientes"} con género pendiente de definir.
+              </span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              onClick={() => manejarCambioFiltro("genero", "pendiente")}
+            >
+              Ver pendientes
+            </Button>
+          </div>
+        )}
+
         <Card>
           <CardHeader>
             <CardTitle>Lista de Pacientes</CardTitle>
@@ -90,6 +141,7 @@ function PaginaPacientes() {
                   <TableRow>
                     <TableHead>Apellido y Nombre</TableHead>
                     <TableHead>DNI</TableHead>
+                    <TableHead>Género</TableHead>
                     <TableHead>Obra Social</TableHead>
                     <TableHead className="text-center">Historias</TableHead> 
                     <TableHead className="text-right">Acciones</TableHead>
@@ -97,10 +149,10 @@ function PaginaPacientes() {
                 </TableHeader>
                 <TableBody>
                   {estaCargando && pacientesFiltrados.length === 0 ? (
-                    <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground italic">Cargando pacientes...</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground italic">Cargando pacientes...</TableCell></TableRow>
                   ) : pacientesFiltrados.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                         {hayFiltrosActivos ? "No se encontraron coincidencias" : "No hay pacientes registrados."}
                       </TableCell>
                     </TableRow>
@@ -117,6 +169,10 @@ function PaginaPacientes() {
                         
                         <TableCell className="font-mono text-xs text-muted-foreground">
                           {p.dni}
+                        </TableCell>
+
+                        <TableCell>
+                          {renderGeneroBadge(p.sexo, p.sexo_origen)}
                         </TableCell>
                         
                         <TableCell>

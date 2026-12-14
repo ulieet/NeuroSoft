@@ -29,7 +29,7 @@ export function BarraBusquedaFiltros({
   onSortOrderChange,
   mostrarFiltroEdss = false
 }: BarraBusquedaFiltrosProps) {
-  const hayFiltros = terminoBusqueda !== "" || filtros.obra_social !== "todas" || (mostrarFiltroEdss && filtros.edss !== "todas")
+  const hayFiltros = terminoBusqueda !== "" || filtros.obra_social !== "todas" || filtros.genero !== "todos" || (mostrarFiltroEdss && filtros.edss !== "todas")
 
   return (
     <div className="p-4 flex flex-col md:flex-row gap-3">
@@ -62,6 +62,29 @@ export function BarraBusquedaFiltros({
             {[...obrasSocialesDisponibles].sort().map((os) => (
               <SelectItem key={os} value={os}>{os}</SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="w-full md:w-52">
+        <Select
+          value={filtros.genero || "todos"}
+          onValueChange={(val) => onFiltrosChange("genero", val)}
+        >
+          <SelectTrigger className="h-10 border-slate-200 text-slate-600 focus:ring-[#003e66]">
+            <div className="flex items-center gap-2">
+              <Filter className="h-4 w-4 text-[#003e66]" />
+              <SelectValue placeholder="Género" />
+            </div>
+          </SelectTrigger>
+          <SelectContent className="border-slate-200 shadow-xl">
+            <SelectItem value="todos" className="text-[#003e66] font-semibold border-b border-slate-100 rounded-none mb-1">
+              Todos los géneros
+            </SelectItem>
+            <SelectItem value="F">Femenino</SelectItem>
+            <SelectItem value="M">Masculino</SelectItem>
+            <SelectItem value="presunto">Solo presuntos</SelectItem>
+            <SelectItem value="pendiente">Pendientes (sin definir)</SelectItem>
           </SelectContent>
         </Select>
       </div>

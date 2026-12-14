@@ -1,12 +1,12 @@
-# Backend - NeuroSoft
+# Backend - NeuroDatAR
 
-**NeuroSoft — Backend de Procesamiento de Historias Clínicas y NLP**
+**NeuroDatAR — Backend de Procesamiento de Historias Clínicas y NLP**
 
 ---
 
 ## 🛠️ Arquitectura Real del Sistema
 
-El backend de **NeuroSoft** está desarrollado en **Python (FastAPI)** y sigue una arquitectura desacoplada orientada a resiliencia, precisión clínica e independencia de servicios externos pagos:
+El backend de **NeuroDatAR** está desarrollado en **Python (FastAPI)** y sigue una arquitectura desacoplada orientada a resiliencia, precisión clínica e independencia de servicios externos pagos:
 
 1. **Persistencia Híbrida (PostgreSQL + `JSONB` con Fallback Automático a JSON Local)**:
    * **Modo PostgreSQL (`postgresql_jsonb`)**: Cuando `DATABASE_URL` apunta a PostgreSQL (`postgres:15`) y la base está accesible, `app/db/` y `storage_service.py` persisten mediante **SQLAlchemy** combinando:
@@ -23,8 +23,13 @@ El backend de **NeuroSoft** está desarrollado en **Python (FastAPI)** y sigue u
      * **Capa 1 (`nlp_service.py`, `patterns.py`, `normalize.py`)**: Segmentación de secciones y extracción con *scope* local de diagnóstico CIE-10, forma evolutiva, EDSS, tratamientos DMT/soporte y estudios (RMN, LCR/BOC, potenciales evocados, laboratorios).
    * **Modo Ollama opcional (`use_ollama=True`)**: Puede delegar en una instancia local de Ollama (`http://localhost:11434`, modelo `qwen2.5:3b`) con fallback automático al motor determinista.
 
-3. **Deduplicación de Historias**:
-   * Generación de clave única (`dedup_key`) basada en DNI, fecha de consulta y hash corto del texto original (`UNIQUE` en PostgreSQL / verificación en `storage_service.py` en modo JSON).
+3. **Validación por Excepción, Vinculación Secundaria y Deduplicación**:
+   * **Triaje de calidad (`evaluate_quality_alerts`)**: al importar, las historias con Nombre, DNI, Fecha y Diagnóstico (o presunto) completos se auto-validan (`estado: "validada"`, `auto_validada: true`); solo quedan en `pendiente_validacion` las historias con `alertas_validacion` específicas (`Falta DNI`, `Falta fecha`, `Falta diagnóstico`, `Falta nombre`).
+   * **Vinculación secundaria y en bloque (`patient_service.resolve_dni_from_master`)**: historias sin DNI se vinculan automáticamente por Nº de afiliado o coincidencia unívoca de nombre, y al completar un DNI en `PATCH /historias/{id}/validacion` se resuelven en bloque las demás historias pendientes del mismo paciente.
+   * **Deduplicación**: clave única (`dedup_key`) basada en DNI, fecha de consulta y hash corto del texto original (`UNIQUE` en PostgreSQL / verificación en `storage_service.py` en modo JSON).
+
+4. **Analítica de Cohorte (`report_service.py`)**:
+   * Separa la subcohorte de Esclerosis Múltiple (`G35` / CIS), calcula **NEDA-3 con desglose** (RMN reciente $\le 18$ meses, brotes y progresión EDSS), **ARR**, **tiempo a EDSS 6.0**, **actividad RMN bianual** deduplicada por paciente e inferencia offline de género mediante `gender-guesser`.
 
 ---
 
@@ -73,7 +78,8 @@ backend/
 │   ├── audit_cohort_batch.py      # Auditoría masiva por lotes
 │   ├── simulate_frontend_view.py  # Simulación de renderizado en frontend
 │   ├── discover_profile.py        # Análisis empírico de corpus
-│   └── migrate_json_to_postgres.py# Migración idempotente de ./data/*.json a PostgreSQL
+│   ├── migrate_json_to_postgres.py# Migración idempotente de ./data/*.json a PostgreSQL
+│   └── reprocess_pending_drafts.py# Reprocesamiento seguro de borradores pendientes
 │
 ├── uploads/                    # Archivos físicos originales subidos
 ├── .env.example                # Ejemplo de configuración (DATABASE_URL)

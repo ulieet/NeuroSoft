@@ -8,6 +8,7 @@ import { normalizarObraSocial } from "@/lib/obras-sociales"
 export interface FiltrosPaciente {
   obra_social: string
   edss: string
+  genero: string
 }
 
 export type SortOrderPacientes = "asc" | "desc" | "edss_desc" | "edss_asc"
@@ -44,7 +45,7 @@ export function usePacientesListado() {
   const [conteosHistorias, setConteosHistorias] = useState<Record<string, number>>({})
   const [edssPorPaciente, setEdssPorPaciente] = useState<Record<string, ResumenEdssPaciente>>({})
   const [terminoBusqueda, setTerminoBusqueda] = useState("")
-  const [filtros, setFiltros] = useState<FiltrosPaciente>({ obra_social: "todas", edss: "todas" })
+  const [filtros, setFiltros] = useState<FiltrosPaciente>({ obra_social: "todas", edss: "todas", genero: "todos" })
   const [sortOrder, setSortOrder] = useState<SortOrderPacientes>("asc")
 
   const cargarPacientes = useCallback(async () => {
@@ -121,7 +122,14 @@ export function usePacientesListado() {
       const coincideOS = filtros.obra_social === "todas" || osPaciente === filtros.obra_social
       const resumenEdss = edssPorPaciente[p.id] || EDSS_VACIO
       const coincideEdss = coincideFiltroEdss(resumenEdss, filtros.edss)
-      return coincideBusqueda && coincideOS && coincideEdss
+      const coincideGenero =
+        !filtros.genero ||
+        filtros.genero === "todos" ||
+        (filtros.genero === "F" && p.sexo === "F") ||
+        (filtros.genero === "M" && p.sexo === "M") ||
+        (filtros.genero === "presunto" && Boolean(p.sexo) && p.sexo_origen === "presunto") ||
+        (filtros.genero === "pendiente" && !p.sexo)
+      return coincideBusqueda && coincideOS && coincideEdss && coincideGenero
     }).sort((a, b) => {
       if (sortOrder === "edss_desc" || sortOrder === "edss_asc") {
         const edssA = edssPorPaciente[a.id]?.ultimoEdss
@@ -157,10 +165,11 @@ export function usePacientesListado() {
     manejarCambioFiltro: (id: keyof FiltrosPaciente, value: string) => setFiltros(prev => ({ ...prev, [id]: value })),
     sortOrder,
     setSortOrder,
-    limpiarFiltros: () => { setTerminoBusqueda(""); setFiltros({ obra_social: "todas", edss: "todas" }) },
+    limpiarFiltros: () => { setTerminoBusqueda(""); setFiltros({ obra_social: "todas", edss: "todas", genero: "todos" }) },
     cargarPacientes,
     obtenerConteoHistorias: (id: string) => conteosHistorias[id] || 0,
     obtenerResumenEdss: (id: string) => edssPorPaciente[id] || EDSS_VACIO,
-    hayFiltrosActivos: terminoBusqueda !== "" || filtros.obra_social !== "todas" || filtros.edss !== "todas"
+    pacientesSinGenero: pacientes.filter((p) => !p.sexo).length,
+    hayFiltrosActivos: terminoBusqueda !== "" || filtros.obra_social !== "todas" || filtros.edss !== "todas" || filtros.genero !== "todos"
   }
 }

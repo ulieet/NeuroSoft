@@ -36,8 +36,16 @@ import {
   eliminarTodasLasHistoriasRemotas,
   type HistoriaResumen,
 } from "@/lib/api-historias";
+import {
+  getHistoriasDePaciente,
+  getPaciente,
+  eliminarPacienteRemoto,
+  normalizarDni,
+} from "@/lib/api-pacientes";
 
 import { FiltrosAvanzados, type FiltrosHistoria } from "./components/filtros-avanzados"
+import { useAppDialog } from "@/components/app-dialog-provider"
+import { useToast } from "@/components/ui/use-toast"
 
 interface HistoriaLocal extends Omit<HistoriaResumen, "paciente"> {
   paciente: {
@@ -168,6 +176,7 @@ const obtenerDiagnosticoVisible = (h: HistoriaLocal): {
 };
 
 type SortOrderHistorias =
+  | "pendientes_primero"
   | "fecha_desc"
   | "fecha_asc"
   | "paciente_asc"
@@ -176,6 +185,8 @@ type SortOrderHistorias =
 
 export default function PaginaHistorias() {
   const router = useRouter();
+  const dialog = useAppDialog();
+  const { toast } = useToast();
   const [mounted, setMounted] = useState(false);
   const [historias, setHistorias] = useState<HistoriaLocal[]>([]);
   const [estaCargando, setEstaCargando] = useState(true);
@@ -188,11 +199,18 @@ export default function PaginaHistorias() {
     edad: ""
   })
   
-  const [sortOrder, setSortOrder] = useState<SortOrderHistorias>("fecha_desc");
+  const [sortOrder, setSortOrder] = useState<SortOrderHistorias>("pendientes_primero");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const estadoParam = params.get("estado");
+      if (estadoParam && ["validada", "pendiente", "error", "todos"].includes(estadoParam)) {
+        setFiltros((prev) => ({ ...prev, estado: estadoParam }));
+      }
+    }
   }, []);
 
   const cargarHistorias = async () => {
@@ -282,6 +300,17 @@ export default function PaginaHistorias() {
     };
 
     resultados.sort((a, b) => {
+      if (sortOrder === "pendientes_primero") {
+        const aPend = a.estado !== "validada" ? 0 : 1;
+        const bPend = b.estado !== "validada" ? 0 : 1;
+        if (aPend !== bPend) return aPend - bPend;
+        const cmpFecha = compararFechas(a, b, true);
+        if (cmpFecha !== 0) return cmpFecha;
+        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
+        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        return pacA.localeCompare(pacB, "es");
+      }
+
       if (sortOrder === "fecha_desc" || sortOrder === "fecha_asc") {
         const cmpFecha = compararFechas(a, b, sortOrder === "fecha_desc");
         if (cmpFecha !== 0) return cmpFecha;
@@ -333,26 +362,44 @@ export default function PaginaHistorias() {
 
   const manejarValidarTodas = async () => {
     if (totalPendientes === 0) {
-      alert("No hay historias pendientes para validar.");
+      toast({ title: "Sin pendientes", description: "No hay historias pendientes para validar." });
       return;
     }
-    if (!confirm(`¿Confirmas la validación automática de todas las historias pendientes?`)) return;
+    const ok = await dialog.confirm({
+      title: "Validación masiva",
+      description: `¿Confirmas la validación automática de todas las historias pendientes (${totalPendientes})?`,
+      confirmLabel: "Validar todas",
+    });
+    if (!ok) return;
 
     try {
       setProcesandoValidacion(true);
       const respuesta = await validarHistoriasMasivas();
-      alert(`Validación completada. ${respuesta.mensaje}`);
+      toast({ title: "Validación completada", description: respuesta.mensaje || "Todas las historias fueron validadas." });
       await cargarHistorias();
     } catch (error) {
       console.error(error);
-      alert("Hubo un problema al conectar con el servidor para la validación masiva.");
+      toast({
+        title: "Error de conexión",
+        description: "Hubo un problema al conectar con el servidor para la validación masiva.",
+        variant: "destructive",
+      });
     } finally {
       setProcesandoValidacion(false);
     }
   };
 
   const manejarEliminarHistoria = async (id: string) => {
-    if (!confirm("¿Estás seguro de que deseas eliminar esta historia clínica de forma permanente?")) return;
+    const ok = await dialog.confirm({
+      title: "Eliminar historia clínica",
+      description: "¿Estás seguro de que deseas eliminar esta historia clínica de forma permanente?",
+      confirmLabel: "Eliminar",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    const historiaObjetivo = historias.find((h) => h.id === id);
+    const dniPaciente = normalizarDni(historiaObjetivo?.paciente?.dni || historiaObjetivo?.paciente?.id);
+
     try {
       setEstaCargando(true);
       try {
@@ -365,11 +412,45 @@ export default function PaginaHistorias() {
         const { eliminarHistoriaClinica } = await import("@/lib/almacen-datos");
         eliminarHistoriaClinica(id);
       }
+
+      let pacienteEliminado = false;
+      if (dniPaciente) {
+        try {
+          const [restantes, pacienteMaestro] = await Promise.all([
+            getHistoriasDePaciente(dniPaciente),
+            getPaciente(dniPaciente),
+          ]);
+          if (pacienteMaestro && restantes.length === 0) {
+            const nombreMostrar = (pacienteMaestro.nombre || historiaObjetivo?.paciente?.nombre || "este paciente").replace(/,\s*$/, "");
+            const borrarPac = await dialog.confirm({
+              title: "Paciente sin historias clínicas",
+              description: `El paciente ${nombreMostrar} (DNI ${pacienteMaestro.dni || dniPaciente}) se quedó sin historias clínicas.\n\n¿Deseas eliminar también al paciente?`,
+              confirmLabel: "Eliminar paciente",
+              cancelLabel: "Conservar paciente",
+              variant: "destructive",
+            });
+            if (borrarPac) {
+              pacienteEliminado = await eliminarPacienteRemoto(pacienteMaestro.id || dniPaciente);
+            }
+          }
+        } catch (err) {
+          console.warn("No se pudo verificar historias restantes del paciente:", err);
+        }
+      }
       
-      alert("Historia clínica eliminada correctamente.");
+      toast({
+        title: pacienteEliminado ? "Historia y paciente eliminados" : "Historia clínica eliminada",
+        description: pacienteEliminado
+          ? "Se eliminaron la última historia clínica y el registro del paciente."
+          : "La historia clínica se eliminó correctamente.",
+      });
       await cargarHistorias();
     } catch (err: any) {
-      alert("Error al eliminar la historia clínica: " + (err.message || err));
+      toast({
+        title: "Error al eliminar",
+        description: String(err?.message || err || "No se pudo eliminar la historia clínica."),
+        variant: "destructive",
+      });
     } finally {
       setEstaCargando(false);
     }
@@ -377,12 +458,16 @@ export default function PaginaHistorias() {
 
   const manejarEliminarTodas = async () => {
     if (historias.length === 0) {
-      alert("No hay historias clínicas para eliminar.");
+      toast({ title: "Sin historias", description: "No hay historias clínicas para eliminar." });
       return;
     }
-    const confirmacion = confirm(
-      "¿Estás ABSOLUTAMENTE seguro de que deseas eliminar TODAS las historias clínicas, pacientes y borradores del sistema?\n\nEsta acción es irreversible y reiniciará la base de datos."
-    );
+    const confirmacion = await dialog.confirm({
+      title: "Reiniciar base de datos",
+      description:
+        "¿Estás ABSOLUTAMENTE seguro de que deseas eliminar TODAS las historias clínicas, pacientes y borradores del sistema?\n\nEsta acción es irreversible y reiniciará la base de datos.",
+      confirmLabel: "Eliminar todo",
+      variant: "destructive",
+    });
     if (!confirmacion) return;
 
     try {
@@ -398,10 +483,17 @@ export default function PaginaHistorias() {
         localStorage.removeItem("neuroclinic_historias");
       }
 
-      alert("Sistema reiniciado. Se eliminaron todos los datos correctamente.");
+      toast({
+        title: "Sistema reiniciado",
+        description: "Se eliminaron todos los datos correctamente.",
+      });
       await cargarHistorias();
     } catch (err: any) {
-      alert("Error al reiniciar el sistema: " + (err.message || err));
+      toast({
+        title: "Error al reiniciar",
+        description: String(err?.message || err || "No se pudo reiniciar el sistema."),
+        variant: "destructive",
+      });
     } finally {
       setEstaCargando(false);
     }
@@ -440,7 +532,7 @@ export default function PaginaHistorias() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Card><CardHeader className="py-4"><CardTitle className="text-sm font-medium">Total Historias</CardTitle></CardHeader><CardContent className="py-2 text-2xl font-bold">{historias.length}</CardContent></Card>
-          <Card><CardHeader className="py-4"><CardTitle className="text-sm font-medium">Pendientes</CardTitle></CardHeader><CardContent className="py-2 text-2xl font-bold text-blue-600">{totalPendientes}</CardContent></Card>
+          <Card><CardHeader className="py-4"><CardTitle className="text-sm font-medium">Requieren Revisión</CardTitle></CardHeader><CardContent className="py-2 text-2xl font-bold text-amber-600">{totalPendientes}</CardContent></Card>
           <Card><CardHeader className="py-4"><CardTitle className="text-sm font-medium">Validadas</CardTitle></CardHeader><CardContent className="py-2 text-2xl font-bold text-green-600">{totalValidadas}</CardContent></Card>
         </div>
 
@@ -507,6 +599,7 @@ export default function PaginaHistorias() {
                     </div>
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="pendientes_primero">Por validar primero</SelectItem>
                     <SelectItem value="fecha_desc">Más recientes primero</SelectItem>
                     <SelectItem value="fecha_asc">Más antiguas primero</SelectItem>
                     <SelectItem value="paciente_asc">Paciente (A–Z)</SelectItem>
@@ -592,7 +685,24 @@ export default function PaginaHistorias() {
                           )}
                         </TableCell>
                         
-                        <TableCell>{getEstadoBadge(h.estado)}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-col gap-1 items-start">
+                            {getEstadoBadge(h.estado)}
+                            {h.estado !== "validada" && Array.isArray(h.alertas_validacion) && h.alertas_validacion.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {h.alertas_validacion.map((alerta) => (
+                                  <Badge
+                                    key={alerta}
+                                    variant="outline"
+                                    className="text-[10px] px-1.5 py-0 font-normal bg-amber-50 text-amber-800 border-amber-200"
+                                  >
+                                    {alerta}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
                         
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           <Button 

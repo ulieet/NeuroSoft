@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox"
 import { ArrowLeft, Save, RefreshCw, Brain, Pill, FlaskConical, User, TrendingUp, ClipboardList } from "lucide-react"
 import { getPaciente } from "@/lib/api-pacientes"
+import { useToast } from "@/components/ui/use-toast"
 // Importamos solo tipos, ya no usamos agregarHistoriaClinica local
 import {
   obtenerPacientePorId, 
@@ -51,6 +52,7 @@ const estadoInicialHistoria: Partial<HistoriaClinica> = {
 
 function PaginaNuevaHistoria() {
   const router = useRouter()
+  const { toast } = useToast()
   const searchParams = useSearchParams()
   const pacienteIdParam = searchParams.get("pacienteId")
   const [pacienteSeleccionado, setPacienteSeleccionado] = useState<Paciente | null>(null) 
@@ -100,7 +102,11 @@ function PaginaNuevaHistoria() {
         setPacienteSeleccionado(pac)
         setFormData((prev) => ({ ...prev, pacienteId: pacienteIdParam }))
       } else {
-        alert("Paciente no encontrado ni local ni remotamente")
+        toast({
+          title: "Paciente no encontrado",
+          description: "No se encontró el paciente ni local ni remotamente.",
+          variant: "destructive",
+        })
         router.replace("/pacientes?redirect_to=nueva_historia")
       }
       setEstaCargando(false)
@@ -143,7 +149,11 @@ function PaginaNuevaHistoria() {
     setEstaGuardando(true)
 
     if (!formData.pacienteId || !pacienteSeleccionado) {
-      alert("Error: No hay paciente seleccionado.")
+      toast({
+        title: "Falta paciente",
+        description: "No hay ningún paciente seleccionado.",
+        variant: "destructive",
+      })
       setEstaGuardando(false)
       return
     }
@@ -186,13 +196,20 @@ function PaginaNuevaHistoria() {
       
       const historiaGuardada = await res.json();
       
-      alert("Historia Clínica guardada en el servidor con éxito")
+      toast({
+        title: "Historia clínica guardada",
+        description: "El registro se guardó en el servidor con éxito.",
+      })
       // Redirigir usando el ID que nos devolvió el backend
       router.push(`/historias/detalle?id=${historiaGuardada.id}`)
 
     } catch (error) {
       console.error(error)
-      alert("Error al guardar la historia en el servidor")
+      toast({
+        title: "Error al guardar",
+        description: "No se pudo guardar la historia en el servidor.",
+        variant: "destructive",
+      })
       setEstaGuardando(false)
     }
   }
@@ -424,17 +441,6 @@ function PaginaNuevaHistoria() {
                       <SelectContent>
                         <SelectItem value="pendiente">Pendiente</SelectItem>
                         <SelectItem value="validada">Validada</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Select value={formData.nivelCriticidad} onValueChange={(v) => handleSelectChange("nivelCriticidad", v)}>
-                      <SelectTrigger id="nivelCriticidad"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="bajo">Bajo</SelectItem>
-                        <SelectItem value="medio">Medio</SelectItem>
-                        <SelectItem value="alto">Alto</SelectItem>
-                        <SelectItem value="critico">Crítico (Urgente)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

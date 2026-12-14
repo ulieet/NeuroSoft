@@ -267,13 +267,22 @@ def _extract_datos_extra_paciente(text: str) -> Dict[str, Optional[str]]:
         if m_sres:
             data["obra_social"] = normalize_obra_social(m_sres.group(1))
 
-    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?[ \t]*([^\n\r]+)", text, re.IGNORECASE)
+    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado(?:\s*n[ro°º\.]*)?\s*[:\.]?[ \t]*([^\n\r]+)", text, re.IGNORECASE)
     if m_af:
         raw_af = m_af.group(1).strip()
-        clean_af = re.split(r"(?i)\s+(?:tel[eé]fono|tel|celular|cel|direcci[oó]n|dni|f\.?\s*nac|plan|cobertura|edad)\b", raw_af)[0].strip()
-        clean_af = re.sub(r"^[\s:.\-_]+|[\s:.\-_]+$", "", clean_af)
+        clean_af = re.split(
+            r"(?i)\s+(?:tel[eé]fono|tel|celular|cel|direcci[oó]n|dni|f\.?\s*nac|plan|cobertura|edad|con|que|quien|diagnostico|diagn[oó]stico|presenta|posee|tiene|solicita|es\b|se\b|del\b|para\b|por\b)\b",
+            raw_af,
+        )[0].strip()
+        clean_af = re.sub(r"^[\s:.\-_]+|[\s:.\-_.,;]+$", "", clean_af)
         clean_af = re.sub(r"\s+", " ", clean_af)
-        if clean_af and not re.match(r"^[-_.\s]+$", clean_af) and not re.match(r"^(?:no\s+posee|sin\s+n[uú]mero)$", clean_af, re.IGNORECASE):
+        if (
+            clean_af
+            and len(clean_af) <= 35
+            and sum(ch.isdigit() for ch in clean_af) >= 3
+            and not re.match(r"^[-_.\s]+$", clean_af)
+            and not re.match(r"^(?:no\s+posee|sin\s+n[uú]mero)$", clean_af, re.IGNORECASE)
+        ):
             data["nro_afiliado"] = clean_af
 
     m_tel = re.search(r"(?:tel[eé]fono|tel|celular|cel)\s*[:\.]?\s*([\d\s\-\(\)\/\+]{6,20})", text, re.IGNORECASE)
@@ -689,19 +698,26 @@ def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
         elif re.search(r"\b(?:debido\s+a|secundari[oa]\s+a|por\s+causa\s+de|consecuencia\s+de)\s+(?:la\s+)?(?:neuromielitis|nmo|devic)\b", raw_dx, re.IGNORECASE):
             res["diagnostico"] = "Neuromielitis Óptica (Devic)"
             res["codigo"] = "G36.0"
-        elif not any(w in raw_dx.lower() for w in ["déficit", "onda", "potencial", "rmn", "lcr", "análisis", "excesivo", "estudio"]):
-            if re.search(r"esclerosis m[uú]?ltiple", raw_dx, re.IGNORECASE):
+        elif not any(w in raw_dx.lower() for w in ["déficit", "onda", "potencial", "rmn", "lcr", "análisis", "excesivo"]):
+            if re.search(r"esclerosis m[uú]?ltiple", raw_dx, re.IGNORECASE) and not re.search(r"\b(?:en\s+estudio|descartar|presuntiv[oa])\b|\?", raw_dx, re.IGNORECASE):
                 res["diagnostico"] = "Esclerosis Múltiple"
                 res["codigo"] = "G35"
             elif not res["diagnostico"]:
+                es_en_estudio = bool(re.search(r"\b(?:proceso\s+en\s+estudio|en\s+estudio|a\s+descartar|descartar)\b|\?", raw_dx, re.IGNORECASE))
                 clean_raw = re.split(r"\.\s+(?=[A-ZÁÉÍÓÚÑ])", raw_dx)[0].strip(" .-")
                 clean_raw = re.sub(
                     r"^(?:(?:adem[aá]s\s+de|sumado\s+a|junto\s+con|aparte\s+de|independientemente\s+de)\s+(?:los?|las?|lo)\s+(?:ya\s+)?(?:mencionad[oa]s?|referid[oa]s?|descript[oa]s?|citad[oa]s?|consignad[oa]s?|detallad[oa]s?)(?:\s+en\s+(?:los?\s+)?(?:antecedentes|apartados?|p[aá]rrafos?|items?)(?:\s+previos?)?)?\s*[,;:\-]\s*|(?:seg[uú]n|como)\s+(?:lo\s+)?(?:ya\s+)?(?:mencionad[oa]|referid[oa]|descript[oa]|expuesto|antedicho)\s*[,;:\-]\s*)",
                     "",
                     clean_raw,
                     flags=re.IGNORECASE,
-                ).strip(" .,-")
-                res["diagnostico"] = clean_raw or None
+                ).strip(" .,-?")
+                clean_raw = re.sub(r"\b(?:proceso\s+en\s+estudio|en\s+estudio)\b[\s\?\.\-]*$", "", clean_raw, flags=re.IGNORECASE).strip(" .,-?:")
+                if len(clean_raw) > 2 and clean_raw.lower() not in ("proceso en estudio", "en estudio"):
+                    if es_en_estudio:
+                        if clean_raw not in res["diagnosticos_diferenciales"]:
+                            res["diagnosticos_diferenciales"].append(clean_raw)
+                    else:
+                        res["diagnostico"] = clean_raw
 
     # 4. Fallback de descarte directo de enfermedades
     if not res["diagnostico"]:
@@ -723,7 +739,9 @@ def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
             clean_it = re.sub(r"[\?;\.\,\s\-]+$", "", clean_it).strip()
             if len(clean_it) > 2:
                 difs.append(clean_it)
-        res["diagnosticos_diferenciales"] = difs
+        for d in difs:
+            if d not in res["diagnosticos_diferenciales"]:
+                res["diagnosticos_diferenciales"].append(d)
         
     return res
 
@@ -1418,3 +1436,45 @@ def process(
     }
     
     return borrador
+
+
+from app.utils.gender import infer_gender as _infer_gender
+
+
+def evaluate_quality_alerts(data: Optional[Dict[str, Any]]) -> List[str]:
+    """
+    Evalúa completitud mínima de una historia clínica para Validación por Excepción.
+    Si devuelve [] la historia puede auto-validarse; caso contrario requiere revisión humana.
+    """
+    if not isinstance(data, dict):
+        return ["Sin datos extraídos"]
+
+    alertas: List[str] = []
+    pac = data.get("paciente") if isinstance(data.get("paciente"), dict) else {}
+    cons = data.get("consulta") if isinstance(data.get("consulta"), dict) else {}
+    enf = data.get("enfermedad") if isinstance(data.get("enfermedad"), dict) else {}
+
+    nombre = str(pac.get("nombre") or "").strip()
+    if not nombre or "desconocido" in nombre.lower():
+        alertas.append("Falta nombre")
+
+    dni_digits = "".join(filter(str.isdigit, str(pac.get("dni") or "")))
+    if len(dni_digits) < 7:
+        alertas.append("Falta DNI")
+
+    if _infer_gender(pac.get("sexo"), nombre) is None:
+        alertas.append("Falta género")
+
+    fecha = str(cons.get("fecha") or "").strip()
+    if not fecha:
+        alertas.append("Falta fecha")
+
+    dx = str(enf.get("diagnostico") or "").strip()
+    difs = [
+        d for d in (enf.get("diagnosticos_diferenciales") or [])
+        if isinstance(d, str) and d.strip() and not d.strip().endswith(":")
+    ]
+    if not dx and not difs:
+        alertas.append("Falta diagnóstico")
+
+    return alertas

@@ -1,4 +1,4 @@
-# Arquitectura del Sistema NeuroSoft
+# Arquitectura del Sistema NeuroDatAR
 
 Sistema Integral de Gestión de Historias Clínicas con Extracción Automática NLP para Neurología.
 
@@ -9,13 +9,13 @@ Sistema Integral de Gestión de Historias Clínicas con Extracción Automática 
 
 ## 1. Visión General del Sistema
 
-NeuroSoft es una plataforma web desarrollada para profesionales del sector neurológico, diseñada para resolver la problemática de la digitalización, estandarización y análisis longitudinal de historias clínicas heterogéneas.
+NeuroDatAR es una plataforma web desarrollada para profesionales del sector neurológico, diseñada para resolver la problemática de la digitalización, estandarización y análisis longitudinal de historias clínicas heterogéneas.
 
 ### Principales Objetivos:
-1. **Ingestión masiva y flexible**: Importación de documentos en formatos diversos (.docx, .doc, .pdf y JSON estructurado).
-2. **Extracción NLP Simbólico**: Procesamiento semántico determinista sin alucinaciones, extrayendo datos clínicos críticos (diagnósticos CIE-10, tratamientos DMT, escalas de discapacidad EDSS, estudios de laboratorio y bandas oligoclonales en LCR).
-3. **Deduplicación inteligente**: Identificación de pacientes y unificación de antecedentes clínicos.
-4. **Analítica y Reportes**: Generación de métricas estadísticas y exportación de reportes clínicos para toma de decisiones médicas.
+1. **Ingestión masiva y flexible**: Importación de documentos en formatos diversos (.docx con párrafos y tablas, .doc, .pdf y JSON estructurado).
+2. **Extracción NLP Simbólico**: Procesamiento semántico determinista sin alucinaciones, extrayendo datos clínicos críticos (diagnósticos CIE-10 y presuntivos, tratamientos DMT activos vs. suspendidos, escalas de discapacidad EDSS, neuroimagen RMN con actividad/gadolinio, estudios de laboratorio y bandas oligoclonales en LCR).
+3. **Validación por Excepción y Deduplicación Inteligente**: Auto-validación de historias completas (Nombre, DNI, Fecha y Diagnóstico) y marcado de `alertas_validacion` solo en documentos incompletos; vinculación secundaria automática por Nº de afiliado/nombre y resolución en bloque al asignar DNI.
+4. **Analítica Longitudinal y Reportes**: Línea temporal integral por paciente (EDSS, RMN, brotes, BOC, switches DMT, NEDA-3 individual) y reportes generales de cohorte (NEDA-3 con desglose, ARR, tiempo a EDSS 6.0, actividad RMN bianual y estimación offline de género con `gender-guesser`).
 
 ---
 
@@ -127,14 +127,14 @@ flowchart LR
 | Módulo | Método y Ruta | Descripción |
 | :--- | :--- | :--- |
 | **Estado** | `GET /` y `GET /health` | Verifica estado del servidor y reporta `persistence_mode` (`postgresql_jsonb` o `json_files_fallback`). |
-| **Importaciones** | `POST /importaciones/historias` | Sube un `.doc`/`.docx`/`.pdf`, ejecuta NLP, hace *upsert* del paciente, valida `dedup_key` (`409` si existe) y guarda borrador `pendiente_validacion`. |
-| **Importaciones** | `POST /importaciones/lote` | Recibe múltiples archivos o `.zip` y procesa el lote en segundo plano (`BackgroundTasks`), devolviendo un `job_id`. |
+| **Importaciones** | `POST /importaciones/historias` | Sube un `.doc`/`.docx`/`.pdf`, ejecuta NLP preservando `original_filename`, vincula/actualiza paciente, valida `dedup_key` (`409` si existe) y aplica **Validación por Excepción** (`validada` si está completa, `pendiente_validacion` con `alertas_validacion` si faltan datos críticos). |
+| **Importaciones** | `POST /importaciones/lote` | Recibe múltiples archivos o `.zip` y procesa el lote en segundo plano (`BackgroundTasks`) con Validación por Excepción, devolviendo un `job_id`. |
 | **Importaciones** | `GET /importaciones/job/{job_id}` | Consulta progreso y resultados (`processed`, `successful`, `failed`, `errors`) de un job. |
-| **Historias** | `GET /historias` | Lista el resumen de historias clínicas. |
+| **Historias** | `GET /historias` | Lista el resumen de historias clínicas (soporta `?dni=` y `?include_data=true` para consulta longitudinal en 1 petición, incluyendo `diagnostico_presunto`, `edss` y `alertas_validacion`). |
 | **Historias** | `POST /historias` | Crea una historia clínica manualmente. |
 | **Historias** | `GET /historias/{id_historia}` | Obtiene la historia clínica completa. |
 | **Historias** | `GET /historias/{id_historia}/borrador` | Obtiene `borrador` y `validada` para la pantalla de revisión. |
-| **Historias** | `PATCH /historias/{id_historia}/validacion` | Guarda datos corregidos como `validada`, cambia estado y registra feedback del médico. |
+| **Historias** | `PATCH /historias/{id_historia}/validacion` | Guarda datos corregidos como `validada`, actualiza el maestro de pacientes y vincula en bloque otras historias sin DNI del mismo paciente. |
 | **Historias** | `POST /historias/validacion-masiva` | Aprueba en lote todas las historias pendientes usando su borrador. |
 | **Historias** | `GET /historias/{id_historia}/archivo` | Descarga el documento original almacenado en `./uploads/`. |
 | **Historias** | `DELETE /historias/{id_historia}` | Elimina una historia y su archivo físico asociado. |

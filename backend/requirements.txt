@@ -6,4 +6,5 @@ pydantic
 python-multipart
 faker
 pdfplumber
+gender-guesser==0.4.0
 python-docx

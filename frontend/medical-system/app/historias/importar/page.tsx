@@ -7,7 +7,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
-import { ArrowLeft, Upload, FileText, CheckCircle, AlertCircle, X, Loader2 } from "lucide-react"
+import { ArrowLeft, Upload, FileText, CheckCircle, AlertCircle, AlertTriangle, X, Loader2 } from "lucide-react"
+import { BASE_URL } from "@/lib/api-historias"
+import { useAppDialog } from "@/components/app-dialog-provider"
 
 interface UploadedFile {
   id: string
@@ -20,6 +22,8 @@ interface UploadedFile {
     paciente: string
     fecha: string
     diagnostico: string
+    estado?: string
+    alertas?: string[]
     sintomas: string[]
     tratamiento: string
   }
@@ -27,6 +31,7 @@ interface UploadedFile {
 }
 
 export default function ImportarHistoriasPage() {
+  const dialog = useAppDialog()
   const [files, setFiles] = useState<UploadedFile[]>([])
   const [isProcessing, setIsProcessing] = useState(false)
   const [dragActive, setDragActive] = useState(false)
@@ -94,10 +99,17 @@ export default function ImportarHistoriasPage() {
     const hasZip = pendingFiles.some(f => f.name.toLowerCase().endsWith(".zip"))
 
     const confirmText = hasZip
-      ? `Has seleccionado un archivo ZIP. El servidor lo descomprimirá y procesará todas las historias clínicas contenidas usando Inteligencia Artificial.\n\nEsto se realiza en el servidor y es 100% gratuito.\n\n¿Deseas iniciar el procesamiento?`
-      : `Has seleccionado ${total} archivos para procesar.\n\nSe enviarán en lote al servidor y se procesarán de forma optimizada utilizando Inteligencia Artificial (Smart Batching).\n\nEsto tardará aproximadamente 2 a 3 minutos y es 100% gratuito.\n\n¿Deseas iniciar el procesamiento?`;
+      ? `Has seleccionado un archivo ZIP. El servidor lo descomprimirá y procesará todas las historias clínicas contenidas .\n\nEsto se realiza en el servidor y es 100% gratuito.\n\n¿Deseas iniciar el procesamiento?`
+      : `Has seleccionado ${total} archivos para procesar.\n\nSe enviarán en lote al servidor y se procesarán de forma optimizada (Smart Batching).\n\nEsto tardará aproximadamente 2 a 3 minutos y es 100% gratuito.\n\n¿Deseas iniciar el procesamiento?`;
 
-    if (total > 1 && !window.confirm(confirmText)) return
+    if (total > 1) {
+      const ok = await dialog.confirm({
+        title: hasZip ? "Procesar archivo ZIP" : `Procesar ${total} archivos`,
+        description: confirmText,
+        confirmLabel: "Iniciar procesamiento",
+      })
+      if (!ok) return
+    }
 
     setIsProcessing(true)
     setTotalToProcess(total)
@@ -117,7 +129,7 @@ export default function ImportarHistoriasPage() {
         formData.append("files", file.fileObject)
       })
 
-      const uploadResponse = await fetch("http://127.0.0.1:8000/importaciones/lote", {
+      const uploadResponse = await fetch(`${BASE_URL}/importaciones/lote`, {
         method: "POST",
         body: formData,
       })
@@ -136,7 +148,7 @@ export default function ImportarHistoriasPage() {
       // Polling loop
       const pollInterval = setInterval(async () => {
         try {
-          const pollResponse = await fetch(`http://127.0.0.1:8000/importaciones/job/${jobId}`)
+          const pollResponse = await fetch(`${BASE_URL}/importaciones/job/${jobId}`)
           if (!pollResponse.ok) return
 
           const statusData = await pollResponse.json()
@@ -183,6 +195,8 @@ export default function ImportarHistoriasPage() {
                     paciente: summary.paciente,
                     fecha: summary.fecha,
                     diagnostico: summary.diagnostico,
+                    estado: summary.estado,
+                    alertas: Array.isArray(summary.alertas) ? summary.alertas : [],
                     sintomas: [],
                     tratamiento: "",
                   },
@@ -211,6 +225,8 @@ export default function ImportarHistoriasPage() {
                     paciente: successes[filename].paciente,
                     fecha: successes[filename].fecha,
                     diagnostico: successes[filename].diagnostico,
+                    estado: successes[filename].estado,
+                    alertas: Array.isArray(successes[filename].alertas) ? successes[filename].alertas : [],
                     sintomas: [],
                     tratamiento: "",
                   },
@@ -282,10 +298,15 @@ export default function ImportarHistoriasPage() {
     }
   }
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "completed":
-        return <Badge className="bg-green-100 text-green-800 border-green-200">Completado</Badge>
+  const getStatusBadge = (file: UploadedFile) => {
+    switch (file.status) {
+      case "completed": {
+        const alertas = file.extractedData?.alertas || []
+        if (alertas.length > 0 || file.extractedData?.estado === "pendiente_validacion") {
+          return <Badge className="bg-amber-100 text-amber-800 border-amber-200">Requiere revisión</Badge>
+        }
+        return <Badge className="bg-green-100 text-green-800 border-green-200">Auto-validada</Badge>
+      }
       case "processing":
         return <Badge className="bg-blue-100 text-blue-800 border-blue-200">Procesando</Badge>
       case "error":
@@ -294,6 +315,19 @@ export default function ImportarHistoriasPage() {
         return <Badge variant="secondary">Pendiente</Badge>
     }
   }
+
+  const completedFiles = files.filter((f) => f.status === "completed")
+  const errorFiles = files.filter((f) => f.status === "error")
+  const autoValidadasCount = completedFiles.filter(
+    (f) => (f.extractedData?.alertas?.length ?? 0) === 0 && f.extractedData?.estado !== "pendiente_validacion"
+  ).length
+  const requierenRevisionCount = completedFiles.length - autoValidadasCount
+  const resumenAlertas = completedFiles.reduce<Record<string, number>>((acc, f) => {
+    for (const a of f.extractedData?.alertas || []) {
+      acc[a] = (acc[a] || 0) + 1
+    }
+    return acc
+  }, {})
 
   return (
     <MedicalLayout currentPage="historias">
@@ -394,7 +428,7 @@ export default function ImportarHistoriasPage() {
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            {getStatusBadge(file.status)}
+                            {getStatusBadge(file)}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -417,16 +451,28 @@ export default function ImportarHistoriasPage() {
                         )}
 
                         {file.status === "completed" && file.extractedData && (
-                          <div className="mt-3 p-3 bg-muted rounded-lg">
-                            <h4 className="font-medium mb-2">Datos Extraídos:</h4>
-                            <div className="grid grid-cols-1 gap-2 text-sm">
+                          <div className="mt-3 p-3 bg-muted rounded-lg space-y-2">
+                            <h4 className="font-medium">Datos Extraídos:</h4>
+                            <div className="grid grid-cols-1 gap-1 text-sm">
                               <div>
                                 <strong>Paciente:</strong> {file.extractedData.paciente}
                               </div>
                               <div>
                                 <strong>Fecha:</strong> {file.extractedData.fecha}
                               </div>
+                              <div>
+                                <strong>Diagnóstico:</strong> {file.extractedData.diagnostico}
+                              </div>
                             </div>
+                            {file.extractedData.alertas && file.extractedData.alertas.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {file.extractedData.alertas.map((alerta) => (
+                                  <Badge key={alerta} variant="outline" className="text-[11px] bg-amber-50 text-amber-800 border-amber-200">
+                                    {alerta}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -469,6 +515,47 @@ export default function ImportarHistoriasPage() {
                   <div className="text-[10px] text-muted-foreground flex justify-between">
                     <span>Completado: {globalProgress}%</span>
                   </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {!isProcessing && (completedFiles.length > 0 || errorFiles.length > 0) && (
+              <Card className="border-slate-200 shadow-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">Resumen del Lote</CardTitle>
+                  <CardDescription className="text-xs">Resultado del triaje automático de calidad</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  <div className="flex items-center justify-between text-green-700">
+                    <span className="flex items-center gap-1.5"><CheckCircle className="h-4 w-4" /> Auto-validadas</span>
+                    <span className="font-bold">{autoValidadasCount}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-amber-700">
+                    <span className="flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" /> Requieren revisión</span>
+                    <span className="font-bold">{requierenRevisionCount}</span>
+                  </div>
+                  {Object.keys(resumenAlertas).length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {Object.entries(resumenAlertas).map(([label, count]) => (
+                        <Badge key={label} variant="outline" className="text-[11px] bg-amber-50 text-amber-800 border-amber-200">
+                          {count} {label}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  {errorFiles.length > 0 && (
+                    <div className="flex items-center justify-between text-destructive">
+                      <span className="flex items-center gap-1.5"><AlertCircle className="h-4 w-4" /> Omitidas / Error</span>
+                      <span className="font-bold">{errorFiles.length}</span>
+                    </div>
+                  )}
+                  {requierenRevisionCount > 0 && (
+                    <Button className="w-full mt-2 bg-amber-600 hover:bg-amber-700 text-white" size="sm" asChild>
+                      <a href="/historias?estado=pendiente">
+                        Revisar solo las {requierenRevisionCount} incompletas
+                      </a>
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             )}
