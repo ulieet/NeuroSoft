@@ -19,6 +19,7 @@ import {
   X,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   CheckCheck,
   Filter,
   FileInput,
@@ -115,22 +116,79 @@ const getEstadoBadge = (estado: string) => {
   }
 };
 
+const parseFechaTimestamp = (fecha?: string | null): number | null => {
+  if (!fecha) return null;
+  const limpia = fecha.trim().split("T")[0];
+  const isoMatch = limpia.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return Date.UTC(Number(y), Number(m) - 1, Number(d));
+  }
+  const latamMatch = limpia.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (latamMatch) {
+    const [, d, m, y] = latamMatch;
+    return Date.UTC(Number(y), Number(m) - 1, Number(d));
+  }
+  const parsed = new Date(fecha).getTime();
+  return isNaN(parsed) ? null : parsed;
+};
+
+const formatearFechaConsulta = (fecha?: string | null): string => {
+  const ts = parseFechaTimestamp(fecha);
+  if (ts === null) return "-";
+  return new Date(ts).toLocaleDateString("es-AR", { timeZone: "UTC" });
+};
+
+const obtenerDiagnosticoVisible = (h: HistoriaLocal): {
+  texto: string | null;
+  esPresunto: boolean;
+  listaPresuntos: string[];
+} => {
+  const principal = h.diagnostico?.trim();
+  if (principal) {
+    return {
+      texto: principal,
+      esPresunto: false,
+      listaPresuntos: h.diagnosticos_diferenciales ?? [],
+    };
+  }
+  const presuntos = (h.diagnosticos_diferenciales ?? [])
+    .map((d) => (typeof d === "string" ? d.trim() : ""))
+    .filter(Boolean);
+  const presunto =
+    h.diagnostico_presunto?.trim() ||
+    presuntos.find((d) => !d.endsWith(":")) ||
+    presuntos[0] ||
+    null;
+
+  if (presunto) {
+    return { texto: presunto, esPresunto: true, listaPresuntos: presuntos };
+  }
+  return { texto: null, esPresunto: false, listaPresuntos: [] };
+};
+
+type SortOrderHistorias =
+  | "fecha_desc"
+  | "fecha_asc"
+  | "paciente_asc"
+  | "paciente_desc"
+  | "diagnostico_asc";
+
 export default function PaginaHistorias() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [historias, setHistorias] = useState<HistoriaLocal[]>([]);
   const [estaCargando, setEstaCargando] = useState(true);
   const [procesandoValidacion, setProcesandoValidacion] = useState(false);
-  const [mostrarAvanzados, setMostrarAvanzados] = useState(false);
+  const [mostrarAvanzados, setMostrarAvanzados] = useState(true);
 
   const [filtros, setFiltros] = useState<FiltrosHistoria>({
     texto: "",
     estado: "todos",
-    criticidad: "todos",
     edad: ""
   })
   
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+  const [sortOrder, setSortOrder] = useState<SortOrderHistorias>("fecha_desc");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -170,14 +228,12 @@ export default function PaginaHistorias() {
     if (filtros.texto) {
       const busq = filtros.texto.toLowerCase();
       resultados = resultados.filter((h) => {
-        const diag = (h.diagnostico ?? "").toLowerCase();
-        const forma = (h.forma ?? "").toLowerCase();
+        const diag = (obtenerDiagnosticoVisible(h).texto ?? "").toLowerCase();
         const id = (h.id ?? "").toLowerCase();
         const paciente = (h.paciente?.nombre ?? "").toLowerCase();
         const dni = (h.paciente?.dni ?? "").toLowerCase();
         return (
           diag.includes(busq) ||
-          forma.includes(busq) ||
           id.includes(busq) ||
           paciente.includes(busq) ||
           dni.includes(busq)
@@ -193,14 +249,10 @@ export default function PaginaHistorias() {
         }
     }
 
-    if (filtros.criticidad && filtros.criticidad !== "todos") {
-        resultados = resultados.filter(h => h.nivel_criticidad === filtros.criticidad);
-    }
-
     if (filtros.patologia) {
         const seleccionadas = filtros.patologia.split("|");
         resultados = resultados.filter(h => {
-             const pat = h.patologia || h.diagnostico; 
+             const pat = h.patologia || obtenerDiagnosticoVisible(h).texto; 
              return pat && seleccionadas.includes(pat);
         });
     }
@@ -220,14 +272,39 @@ export default function PaginaHistorias() {
         }
     }
 
+    const compararFechas = (a: HistoriaLocal, b: HistoriaLocal, desc: boolean): number => {
+      const fechaA = parseFechaTimestamp(a.fecha_consulta);
+      const fechaB = parseFechaTimestamp(b.fecha_consulta);
+      if (fechaA === null && fechaB === null) return 0;
+      if (fechaA === null) return 1;
+      if (fechaB === null) return -1;
+      return desc ? fechaB - fechaA : fechaA - fechaB;
+    };
+
     resultados.sort((a, b) => {
-      const diagA = (a.diagnostico ?? "").toLowerCase();
-      const diagB = (b.diagnostico ?? "").toLowerCase();
-      if (diagA < diagB) return sortOrder === "asc" ? -1 : 1;
-      if (diagA > diagB) return sortOrder === "asc" ? 1 : -1;
-      const fechaA = a.fecha_consulta ? new Date(a.fecha_consulta).getTime() : 0;
-      const fechaB = b.fecha_consulta ? new Date(b.fecha_consulta).getTime() : 0;
-      return fechaB - fechaA;
+      if (sortOrder === "fecha_desc" || sortOrder === "fecha_asc") {
+        const cmpFecha = compararFechas(a, b, sortOrder === "fecha_desc");
+        if (cmpFecha !== 0) return cmpFecha;
+        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
+        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        return pacA.localeCompare(pacB, "es");
+      }
+
+      if (sortOrder === "paciente_asc" || sortOrder === "paciente_desc") {
+        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
+        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        const cmpPac = pacA.localeCompare(pacB, "es");
+        if (cmpPac !== 0) return sortOrder === "paciente_asc" ? cmpPac : -cmpPac;
+        return compararFechas(a, b, true);
+      }
+
+      const diagA = (obtenerDiagnosticoVisible(a).texto ?? "").toLowerCase();
+      const diagB = (obtenerDiagnosticoVisible(b).texto ?? "").toLowerCase();
+      if (!diagA && diagB) return 1;
+      if (diagA && !diagB) return -1;
+      const cmpDiag = diagA.localeCompare(diagB, "es");
+      if (cmpDiag !== 0) return cmpDiag;
+      return compararFechas(a, b, true);
     });
 
     return resultados;
@@ -243,13 +320,13 @@ export default function PaginaHistorias() {
     [historias]
   );
 
-  const hayFiltrosAvanzadosActivos = filtros.criticidad !== "todos" || filtros.patologia || filtros.edad;
+  const hayFiltrosAvanzadosActivos = Boolean(filtros.patologia || filtros.edad);
   
   const limpiarFiltros = () => {
     setFiltros({
         texto: "",
         estado: "todos",
-        criticidad: "todos",
+        patologia: "",
         edad: ""
     });
   };
@@ -421,10 +498,22 @@ export default function PaginaHistorias() {
               <CardTitle>Listado</CardTitle>
               <CardDescription>{historiasFiltradas.length} resultados</CardDescription>
             </div>
-            <div className="flex gap-2">
-                 <Button variant="ghost" size="sm" onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}>
-                    {sortOrder === "asc" ? <ArrowUp className="mr-2 h-4 w-4" /> : <ArrowDown className="mr-2 h-4 w-4" />} A-Z
-                </Button>
+            <div className="flex flex-wrap items-center gap-2">
+                <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrderHistorias)}>
+                  <SelectTrigger className="h-9 w-[200px]">
+                    <div className="flex items-center gap-2">
+                      <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+                      <SelectValue placeholder="Ordenar por..." />
+                    </div>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fecha_desc">Más recientes primero</SelectItem>
+                    <SelectItem value="fecha_asc">Más antiguas primero</SelectItem>
+                    <SelectItem value="paciente_asc">Paciente (A–Z)</SelectItem>
+                    <SelectItem value="paciente_desc">Paciente (Z–A)</SelectItem>
+                    <SelectItem value="diagnostico_asc">Diagnóstico (A–Z)</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button variant="default" size="sm" onClick={manejarValidarTodas} disabled={estaCargando || procesandoValidacion || totalPendientes === 0}>
                   <CheckCheck className={`mr-2 h-4 w-4 ${procesandoValidacion ? "animate-spin" : ""}`} />
                   Validar Todo
@@ -445,23 +534,39 @@ export default function PaginaHistorias() {
                 <Table className="table-fixed w-full"> 
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-[90px]">ID</TableHead>
-                      <TableHead className="w-[180px]">Paciente</TableHead>
-                      <TableHead className="w-[100px]">Fecha</TableHead>
-                      <TableHead className="w-[200px]">Diagnóstico</TableHead>
-                      <TableHead className="w-[140px]">Forma</TableHead>
-                      <TableHead className="w-[110px]">Estado</TableHead>
+                      <TableHead className="w-[250px]">Paciente</TableHead>
+                      <TableHead className="w-[130px]">
+                        <button
+                          type="button"
+                          onClick={() => setSortOrder(sortOrder === "fecha_desc" ? "fecha_asc" : "fecha_desc")}
+                          className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
+                          title="Ordenar por fecha"
+                        >
+                          Fecha
+                          {sortOrder === "fecha_desc" ? (
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          ) : sortOrder === "fecha_asc" ? (
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ArrowUpDown className="h-3.5 w-3.5 opacity-50" />
+                          )}
+                        </button>
+                      </TableHead>
+                      <TableHead className="w-[320px]">Diagnóstico</TableHead>
+                      <TableHead className="w-[130px]">Estado</TableHead>
                       <TableHead className="w-[80px] text-right">Acciones</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {historiasFiltradas.map((h) => (
+                    {historiasFiltradas.map((h) => {
+                      const dx = obtenerDiagnosticoVisible(h);
+                      const tooltipDx = dx.esPresunto
+                        ? `Presuntivo: ${dx.listaPresuntos.join(" / ") || dx.texto}`
+                        : dx.texto ?? "";
+
+                      return (
                       <TableRow key={h.id} className="cursor-pointer hover:bg-muted/50 transition-colors" onClick={() => router.push(`/historias/detalle?id=${h.id}`)}>
-                        <TableCell className="font-mono text-[10px] text-muted-foreground truncate" title={h.id}>
-    #{h.id} 
-  </TableCell>
-                        
-                        <TableCell className="truncate max-w-[180px]">
+                        <TableCell className="truncate max-w-[250px]">
                           <div className="font-medium truncate" title={h.paciente?.nombre || ""}>
                             {h.paciente?.nombre || "Desconocido"}
                           </div>
@@ -469,15 +574,22 @@ export default function PaginaHistorias() {
                         </TableCell>
                         
                         <TableCell className="truncate text-xs">
-                          {h.fecha_consulta ? new Date(h.fecha_consulta).toLocaleDateString("es-AR", {timeZone: 'UTC'}) : "-"}
+                          {formatearFechaConsulta(h.fecha_consulta)}
                         </TableCell>
                         
-                        <TableCell className="truncate max-w-[200px]" title={h.diagnostico ?? ""}>
-                           {h.diagnostico ?? <span className="text-muted-foreground italic">Sin dx</span>}
-                        </TableCell>
-                        
-                        <TableCell className="truncate max-w-[140px]" title={h.forma || ""}>
-                           {h.forma || "-"}
+                        <TableCell className="max-w-[320px]" title={tooltipDx}>
+                          {dx.texto ? (
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{dx.texto}</span>
+                              {dx.esPresunto && (
+                                <Badge variant="outline" className="shrink-0 text-[10px] px-1.5 py-0 font-normal bg-amber-50 text-amber-700 border-amber-200">
+                                  Presunto
+                                </Badge>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground italic">Sin dx</span>
+                          )}
                         </TableCell>
                         
                         <TableCell>{getEstadoBadge(h.estado)}</TableCell>
@@ -494,7 +606,8 @@ export default function PaginaHistorias() {
                           </Button>
                         </TableCell>
                       </TableRow>
-                    ))}
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>

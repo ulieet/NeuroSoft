@@ -11,6 +11,7 @@ import { UserPlus, FileText, RefreshCw } from "lucide-react"
 import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
+import { normalizarObraSocial } from "@/lib/obras-sociales"
 
 export default function PaginaPacientesSuspense() {
   return (
@@ -119,8 +120,12 @@ function PaginaPacientes() {
                         </TableCell>
                         
                         <TableCell>
-                          <Badge variant="outline" className="font-normal border-slate-200">
-                            {p.obra_social || "Particular"}
+                          <Badge
+                            variant="outline"
+                            className="font-normal border-slate-200"
+                            title={p.obra_social || "Particular"}
+                          >
+                            {normalizarObraSocial(p.obra_social) || "Particular"}
                           </Badge>
                         </TableCell>
 

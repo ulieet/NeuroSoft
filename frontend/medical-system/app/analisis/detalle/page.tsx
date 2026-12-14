@@ -17,31 +17,45 @@ import { getPaciente, getHistoriasDePaciente, PacienteBackend } from "@/lib/api-
 import { BASE_URL } from "@/lib/api-historias"
 
 const DMT_KEYWORDS = [
-  "interfer", "rebif", "betaferon", "avonex", "copaxon", "glatiramer", "cop-i",
-  "natalizumab", "tysabri", "fingolimod", "gilenya", "ocrelizumab", "ocrevus", 
-  "rituximab", "teriflunomida", "aubagio", "cladribina", "mavenclad", "alemtuzumab",
-  "dimetil", "dimeful", "tecfidera", "ponvory", "kesimpta", "mayzent"
+  "interfer", "rebif", "betaferon", "betafe", "avonex", "inmunomas", "blastofer", "plegridy", "extavia",
+  "copaxon", "glatiramer", "cop-i", "escadra", "polirrast",
+  "natalizumab", "tysabri", "fingolimod", "gilenya", "lebrina", "fibroneurina",
+  "ocrelizumab", "ocrevus", "rituximab", "teriflunomid", "aubagio", "cladribin", "mavenclad",
+  "alemtuzumab", "lemtrada", "dimetil", "dimeful", "tecfidera", "ponvory", "ponesimod",
+  "kesimpta", "ofatumumab", "mayzent", "siponimod", "zeposia", "ozanimod"
 ];
 
 const normalizarTexto = (str: string) => 
   str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
+const esTratamientoDMT = (t: any) => {
+  const txt = normalizarTexto(`${t.droga || ""} ${t.molecula || ""}`);
+  return DMT_KEYWORDS.some(key => txt.includes(key));
+};
+
 const identificarDMT = (tratamientos: any[]) => {
   if (!tratamientos || !Array.isArray(tratamientos)) return null;
-  return tratamientos.find((t: any) => {
-    const txt = normalizarTexto(`${t.droga || ""} ${t.molecula || ""}`);
-    return DMT_KEYWORDS.some(key => txt.includes(key));
-  });
+  const dmts = tratamientos.filter(esTratamientoDMT);
+  if (dmts.length === 0) return null;
+  return dmts.find((t: any) => normalizarTexto(t.estado || "") !== "suspendido") || dmts[0];
 };
 
 const normalizarNombreDMT = (nombre: string) => {
   const n = normalizarTexto(nombre);
-  if (n.includes("interfer") || n.includes("rebif") || n.includes("betaferon") || n.includes("avonex")) return "Interferón Beta";
-  if (n.includes("glatiramer") || n.includes("copaxon") || n.includes("cop-i")) return "Acetato de Glatiramer";
-  if (n.includes("fingolimod") || n.includes("gilenya")) return "Fingolimod";
+  if (n.includes("interfer") || n.includes("rebif") || n.includes("betafer") || n.includes("avonex") || n.includes("inmunomas") || n.includes("blastofer") || n.includes("plegridy") || n.includes("extavia")) return "Interferón Beta";
+  if (n.includes("glatiramer") || n.includes("copaxon") || n.includes("cop-i") || n.includes("escadra") || n.includes("polirrast")) return "Acetato de Glatiramer";
+  if (n.includes("fingolimod") || n.includes("gilenya") || n.includes("lebrina") || n.includes("fibroneurina")) return "Fingolimod";
   if (n.includes("natalizumab") || n.includes("tysabri")) return "Natalizumab";
-  if (n.includes("dimetil") || n.includes("dimeful")) return "Dimetilfumarato";
+  if (n.includes("dimetil") || n.includes("dimeful") || n.includes("tecfidera")) return "Dimetilfumarato";
   if (n.includes("ocrelizumab") || n.includes("ocrevus")) return "Ocrelizumab";
+  if (n.includes("teriflunomid") || n.includes("aubagio")) return "Teriflunomida";
+  if (n.includes("cladribin") || n.includes("mavenclad")) return "Cladribina";
+  if (n.includes("alemtuzumab") || n.includes("lemtrada")) return "Alemtuzumab";
+  if (n.includes("siponimod") || n.includes("mayzent")) return "Siponimod";
+  if (n.includes("ofatumumab") || n.includes("kesimpta")) return "Ofatumumab";
+  if (n.includes("ponesimod") || n.includes("ponvory")) return "Ponesimod";
+  if (n.includes("ozanimod") || n.includes("zeposia")) return "Ozanimod";
+  if (n.includes("rituximab")) return "Rituximab";
   return nombre;
 };
 
@@ -99,62 +113,101 @@ function DetalleAnalisisContent() {
     const registros = ordenadas.map(h => {
       const todosTrats = h.tratamientos || [];
       const tDMT = identificarDMT(todosTrats);
-      
+
       const drogaOriginal = tDMT?.droga || tDMT?.molecula || "Sin DMT";
+      const dmtNormalizado = tDMT
+        ? normalizarNombreDMT(`${tDMT.molecula || ""} ${tDMT.droga || ""}`.trim())
+        : "Sin DMT";
       const dosis = tDMT?.dosis || "";
       const frecuencia = tDMT?.frecuencia || "";
+      const nombreVisible = tDMT && normalizarTexto(drogaOriginal) !== normalizarTexto(dmtNormalizado)
+        ? `${dmtNormalizado} (${drogaOriginal})`
+        : dmtNormalizado;
 
-      const esIntolerante = tDMT?.tolerancia === false || 
+      const dmtSuspendido = todosTrats.find(
+        (t: any) => esTratamientoDMT(t) && normalizarTexto(t.estado || "") === "suspendido"
+      );
+
+      const esIntolerante = tDMT?.tolerancia === false ||
                             (h.secciones_texto?.comentario || "").toLowerCase().includes("intolerancia");
 
+      const edssRaw = h.enfermedad?.edss;
+      const edssParsed = edssRaw !== null && edssRaw !== undefined && edssRaw !== ""
+        ? parseFloat(edssRaw)
+        : NaN;
+
       return {
-        dmt: normalizarNombreDMT(drogaOriginal),
+        dmt: dmtNormalizado,
         dmtOriginal: drogaOriginal,
-        dmtFull: `${drogaOriginal} ${dosis}`.trim(),
+        dmtFull: tDMT ? `${nombreVisible} ${dosis}`.trim() : "Sin DMT",
         esquema: frecuencia || "—",
+        estadoDmt: tDMT?.estado || null,
+        motivoCambio: dmtSuspendido?.motivo_suspension || null,
         fecha: formatearFechaVista(h.consulta?.fecha),
         fechaRaw: h.consulta?.fecha,
-        edss: parseFloat(h.enfermedad?.edss) || 0,
+        edss: Number.isFinite(edssParsed) ? edssParsed : null,
         tolerancia: !esIntolerante,
-        soporte: todosTrats.filter((t: any) => {
-           const txt = normalizarTexto(`${t.droga || ""} ${t.molecula || ""}`);
-           return !DMT_KEYWORDS.some(key => txt.includes(key));
-        }).map((t: any) => `${t.droga || t.molecula} ${t.dosis || ""}`.trim())
+        soporte: todosTrats.filter((t: any) => !esTratamientoDMT(t))
+          .map((t: any) => `${t.droga || t.molecula} ${t.dosis || ""}`.trim())
       };
     });
 
     let switches = 0;
     let intolerancias = 0;
+    const cambiosDmt: Array<{ fecha: string; de: string; a: string; motivo: string | null }> = [];
+    let ultimoDmtReal: string | null = null;
     for (let i = 0; i < registros.length; i++) {
-      if (i > 0 && registros[i].dmt !== registros[i - 1].dmt && registros[i].dmt !== "Sin DMT") switches++;
+      if (registros[i].dmt !== "Sin DMT") {
+        if (ultimoDmtReal !== null && registros[i].dmt !== ultimoDmtReal) {
+          switches++;
+          cambiosDmt.push({
+            fecha: registros[i].fecha,
+            de: ultimoDmtReal,
+            a: registros[i].dmt,
+            motivo: registros[i].motivoCambio,
+          });
+        }
+        ultimoDmtReal = registros[i].dmt;
+      }
       if (!registros[i].tolerancia) intolerancias++;
     }
 
+    const registrosConEdss = registros.filter(
+      (r): r is typeof r & { edss: number } => r.edss !== null
+    );
     const intervalos = [];
-    if (registros.length > 0) {
-      let edssActual = registros[0].edss;
-      let fechaInicio = new Date(registros[0].fechaRaw || 0);
-      let setDMTs = new Set([registros[0].dmt]);
+    if (registrosConEdss.length > 0) {
+      let edssActual = registrosConEdss[0].edss;
+      let fechaInicio = new Date(registrosConEdss[0].fechaRaw || 0);
+      let setDMTs = new Set([registrosConEdss[0].dmt]);
 
-      for (let i = 1; i < registros.length; i++) {
-        if (registros[i].edss !== edssActual) {
-          const fechaHito = new Date(registros[i].fechaRaw || 0);
+      for (let i = 1; i < registrosConEdss.length; i++) {
+        if (registrosConEdss[i].edss !== edssActual) {
+          const fechaHito = new Date(registrosConEdss[i].fechaRaw || 0);
           intervalos.push({
-            cambio: `EDSS ${edssActual} → ${registros[i].edss}`,
+            cambio: `EDSS ${edssActual} → ${registrosConEdss[i].edss}`,
             tiempo: `${diffMeses(fechaInicio, fechaHito)} meses`,
             medicacion: Array.from(setDMTs).filter(d => d !== "Sin DMT").join(", ") || "Ninguno",
-            severidad: registros[i].edss > edssActual ? 'empeoro' : 'mejoro'
+            severidad: registrosConEdss[i].edss > edssActual ? 'empeoro' : 'mejoro'
           });
-          edssActual = registros[i].edss;
+          edssActual = registrosConEdss[i].edss;
           fechaInicio = fechaHito;
-          setDMTs = new Set([registros[i].dmt]);
+          setDMTs = new Set([registrosConEdss[i].dmt]);
         } else {
-          setDMTs.add(registros[i].dmt);
+          setDMTs.add(registrosConEdss[i].dmt);
         }
       }
     }
 
-    return { registros, switches, intolerancias, intervalos, soporte: [...new Set(registros.flatMap(r => r.soporte))].filter(Boolean) };
+    return {
+      registros,
+      registrosConEdss,
+      switches,
+      cambiosDmt,
+      intolerancias,
+      intervalos,
+      soporte: [...new Set(registros.flatMap(r => r.soporte))].filter(Boolean)
+    };
   }, [historiasRaw]);
 
   if (estaCargando) return <div className="flex justify-center items-center py-40"><RefreshCw className="animate-spin h-12 w-12 text-[#003e66]" /></div>;
@@ -181,7 +234,13 @@ function DetalleAnalisisContent() {
 
       <Card>
         <CardHeader><CardTitle className="text-lg flex items-center gap-2 text-slate-700"><TrendingUp className="h-5 w-5 text-[#003e66]" /> Evolución de Discapacidad (Curva EDSS)</CardTitle></CardHeader>
-        <CardContent><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={analisis.registros}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="fecha" tick={{fontSize: 12}}/><YAxis domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]}/><Tooltip/><Line type="stepAfter" dataKey="edss" stroke="#003e66" strokeWidth={4} dot={{r: 6, fill: "#003e66", strokeWidth: 2, stroke: "#fff"}}/></LineChart></ResponsiveContainer></div></CardContent>
+        <CardContent>
+          {analisis.registrosConEdss.length > 0 ? (
+            <div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={analisis.registrosConEdss}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="fecha" tick={{fontSize: 12}}/><YAxis domain={[0, 10]} ticks={[0, 2, 4, 6, 8, 10]}/><Tooltip/><Line type="stepAfter" dataKey="edss" stroke="#003e66" strokeWidth={4} dot={{r: 6, fill: "#003e66", strokeWidth: 2, stroke: "#fff"}}/></LineChart></ResponsiveContainer></div>
+          ) : (
+            <p className="text-center py-10 text-slate-400 italic">No se registraron valores numéricos de EDSS en las historias clínicas de este paciente.</p>
+          )}
+        </CardContent>
       </Card>
 
       {analisis.soporte.length > 0 && (
@@ -218,12 +277,42 @@ function DetalleAnalisisContent() {
                   <TableCell className="text-sm italic text-slate-500">{int.medicacion}</TableCell>
                 </TableRow>
               )) : (
-                <TableRow><TableCell colSpan={3} className="text-center py-6 text-slate-400 italic">No se detectaron cambios numéricos en la escala EDSS durante el periodo analizado.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={3} className="text-center py-6 text-slate-400 italic">
+                  {analisis.registrosConEdss.length === 0
+                    ? "Sin mediciones numéricas de EDSS registradas para calcular progresión."
+                    : "No se detectaron cambios numéricos en la escala EDSS durante el periodo analizado."}
+                </TableCell></TableRow>
               )}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+
+      {analisis.cambiosDmt.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle className="text-lg flex items-center gap-2 text-slate-700"><Pill className="h-5 w-5 text-orange-600" /> Cambios de Tratamiento (Switches DMT)</CardTitle></CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader className="bg-slate-50">
+                <TableRow>
+                  <TableHead>Fecha</TableHead>
+                  <TableHead>Cambio</TableHead>
+                  <TableHead>Motivo</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {analisis.cambiosDmt.map((c, i) => (
+                  <TableRow key={i}>
+                    <TableCell className="text-slate-600 font-medium">{c.fecha}</TableCell>
+                    <TableCell className="font-semibold text-slate-800">{c.de} → {c.a}</TableCell>
+                    <TableCell className="text-sm text-slate-500">{c.motivo || "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader><CardTitle className="text-lg flex items-center gap-2 text-slate-700"><Pill className="h-5 w-5 text-[#003e66]" /> Histórico Detallado de Inmunomoduladores (DMT)</CardTitle></CardHeader>
@@ -244,8 +333,15 @@ function DetalleAnalisisContent() {
                   <TableCell className="font-semibold text-slate-800">{reg.dmtFull}</TableCell>
                   <TableCell className="text-xs font-mono text-slate-500">{reg.esquema}</TableCell>
                   <TableCell className="text-slate-600">{reg.fecha}</TableCell>
-                  <TableCell className="text-center font-bold text-[#003e66]">{reg.edss.toFixed(1)}</TableCell>
-                  <TableCell><Badge variant={reg.tolerancia ? "secondary" : "destructive"} className="font-bold">{reg.tolerancia ? "Tolerado" : "Intolerancia"}</Badge></TableCell>
+                  <TableCell className="text-center font-bold text-[#003e66]">{reg.edss !== null ? reg.edss.toFixed(1) : "—"}</TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={!reg.tolerancia || normalizarTexto(reg.estadoDmt || "") === "suspendido" ? "destructive" : "secondary"}
+                      className="font-bold"
+                    >
+                      {!reg.tolerancia ? "Intolerancia" : (reg.estadoDmt || "Tolerado")}
+                    </Badge>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

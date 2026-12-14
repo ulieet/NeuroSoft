@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils" 
 import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
+import { normalizarObraSocial } from "@/lib/obras-sociales"
 
 interface PacienteListadoSelectorProps {
     onSelectPaciente: (pacienteId: string) => void; 
@@ -75,7 +76,7 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                                             <div className="font-medium">{paciente.nombre}</div>
                                             <div className="text-xs text-muted-foreground font-mono">DNI: {paciente.dni}</div>
                                         </TableCell>
-                                        <TableCell><Badge variant="outline">{paciente.obra_social || "S/D"}</Badge></TableCell>
+                                        <TableCell><Badge variant="outline" title={paciente.obra_social || "Particular"}>{normalizarObraSocial(paciente.obra_social) || "Particular"}</Badge></TableCell>
                                         <TableCell className="text-right">
                                             <Badge variant="secondary">{obtenerConteoHistorias(paciente.id)} historias</Badge>
                                         </TableCell>

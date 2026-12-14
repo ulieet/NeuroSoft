@@ -1,5 +1,6 @@
 import re
 from typing import Dict, Any, Tuple
+from app.utils.normalize import normalize_obra_social
 
 def normalize_raw_document(raw_text: str) -> Tuple[str, Dict[str, Any]]:
     """
@@ -71,16 +72,17 @@ def _extract_cabecera_administrativa(text: str) -> Dict[str, Any]:
             data["telefono"] = re.sub(r"[^\d]", "", m_tel2.group(0))
 
     # Obra Social
-    m_os = re.search(r"(?:obra social|o\.s\.|cobertura)\s*[:\.]?\s*([^:\n\r]+)", header_text, re.IGNORECASE)
+    m_os = re.search(r"(?:obra social|o\.s\.|cobertura)\s*[:\.]?[ \t]*([^:\n\r]+)", header_text, re.IGNORECASE)
     if m_os:
         raw_os = m_os.group(1).strip()
-        clean_os = re.split(r"(?i)\s+(?:n[ro°º\.]+(?:\s*de)?|afiliado|socio|credencial|tel|direcci[oó]n)", raw_os)[0].strip()
+        clean_os = re.split(r"(?i)\s+(?:n[ro°º\.]+(?:\s*de)?|afiliado|socio|credencial|plan|tel|direcci[oó]n)", raw_os)[0].strip()
         clean_os = re.sub(r"(?i)[\s.,\-_Nº°]+$", "", clean_os).strip()
-        if len(clean_os) > 1:
-            data["obra_social"] = clean_os
+        norm_os = normalize_obra_social(clean_os)
+        if norm_os:
+            data["obra_social"] = norm_os
 
-    # Nº Afiliado
-    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?\s*([^\n\r]+)", header_text, re.IGNORECASE)
+    # Nº Afiliado (no cruzar salto de línea si la etiqueta viene vacía)
+    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?[ \t]*([^\n\r]+)", header_text, re.IGNORECASE)
     if m_af:
         raw_af = m_af.group(1).strip()
         clean_af = re.split(r"(?i)\s+(?:tel[eé]fono|tel|celular|cel|direcci[oó]n|dni|f\.?\s*nac|plan|cobertura|edad)\b", raw_af)[0].strip()
@@ -90,11 +92,15 @@ def _extract_cabecera_administrativa(text: str) -> Dict[str, Any]:
             data["nro_afiliado"] = clean_af
 
     # Paciente / Nombre
-    m_nom = re.search(r"(?:paciente|nombre\s*(?:y\s*)?apellido|apellido\s*(?:y\s*)?nombre|nombre)\s*[:\.]?\s*([^\n\r]+)", header_text, re.IGNORECASE)
+    m_nom = re.search(
+        r"(?:paciente|nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.]?[ \t]*([^\n\r]+)",
+        header_text,
+        re.IGNORECASE,
+    )
     if m_nom:
         raw_nom = m_nom.group(1).strip()
         clean_nom = re.split(r"(?i)\s+(?:tel|dni|obra|afiliado|fecha|nacimiento|direcci[oó]n)", raw_nom)[0].strip()
-        clean_nom = re.sub(r"^(?:y\s+)?(?:apellido|nombre)\s*[:\.]?\s*", "", clean_nom, flags=re.IGNORECASE).strip()
+        clean_nom = re.sub(r"^(?:y\s+)?(?:apellidos?|nombres?)(?:\s*/\s*s|\(s\))?\s*[:\.]?\s*", "", clean_nom, flags=re.IGNORECASE).strip()
         clean_nom = re.sub(r"[\s\.,\-_:]+$", "", clean_nom).strip()
         clean_nom = re.sub(r"\s+,", ",", clean_nom)
         clean_nom = re.sub(r",\s*", ", ", clean_nom)

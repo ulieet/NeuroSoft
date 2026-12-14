@@ -41,13 +41,35 @@ def listar_historias():
         try:
             data_source = h.get("validada") or h.get("borrador") or {}
             enf = data_source.get("enfermedad", {})
+            borrador_enf = (h.get("borrador") or {}).get("enfermedad", {})
             paciente = data_source.get("paciente", {})
             consulta = data_source.get("consulta", {})
 
             paciente_final = paciente if paciente else h.get("paciente_snapshot", {})
             diagnostico_final = enf.get("diagnostico") if enf.get("diagnostico") else h.get("diagnostico")
+            diferenciales = (
+                enf.get("diagnosticos_diferenciales")
+                or borrador_enf.get("diagnosticos_diferenciales")
+                or h.get("diagnosticos_diferenciales")
+                or []
+            )
+            presuntos_limpios = [
+                d.strip()
+                for d in diferenciales
+                if isinstance(d, str) and d.strip() and not d.strip().endswith(":")
+            ]
+            diagnostico_presunto = (
+                presuntos_limpios[0]
+                if presuntos_limpios
+                else (
+                    diferenciales[0].strip()
+                    if diferenciales and isinstance(diferenciales[0], str) and diferenciales[0].strip()
+                    else None
+                )
+            )
             forma_final = enf.get("forma") if enf.get("forma") else h.get("formaEvolutiva")
             fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
+            edss_final = enf.get("edss") if enf.get("edss") is not None else h.get("escalaEDSS")
 
             items.append({
                 "id": h.get("id"),
@@ -55,8 +77,11 @@ def listar_historias():
                 "nivel_criticidad": h.get("nivel_criticidad", "medio"),
                 "paciente": paciente_final,
                 "diagnostico": diagnostico_final,
+                "diagnostico_presunto": diagnostico_presunto,
+                "diagnosticos_diferenciales": diferenciales,
                 "forma": forma_final,
                 "fecha_consulta": fecha_final,
+                "edss": edss_final,
             })
         except Exception:
             continue

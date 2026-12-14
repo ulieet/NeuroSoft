@@ -4,7 +4,7 @@ import os
 from app.utils.extract_text import extract_text
 from app.utils.document_normalizer import normalize_raw_document
 from app.utils.normalize import (
-    to_float, normalize_fecha, normalize_mes_texto, norm_forma
+    to_float, normalize_fecha, normalize_mes_texto, norm_forma, normalize_obra_social
 )
 from app.utils import patterns as P
 
@@ -166,7 +166,7 @@ def _extract_medico(text: str) -> Optional[str]:
 def _extract_paciente_nombre(text: str) -> Optional[str]:
     lineas = _get_logical_lines(text)
     patterns = [
-        r"(?:paciente|nombre\s*(?:y\s*)?apellido|apellido\s*(?:y\s*)?nombre|nombre)\s*[:\.]?\s*(.+)$",
+        r"(?:paciente|nombres?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?apellidos?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?\s*(?:y\s*)?nombres?(?:\s*/\s*s|\(s\))?|nombres?(?:\s*/\s*s|\(s\))?|apellidos?(?:\s*/\s*s|\(s\))?)\s*[:\.]?[ \t]*(.+)$",
         r"(?:sr\.|sra\.)\s*(.+)$"
     ]
     for linea in lineas[:30]: 
@@ -178,7 +178,7 @@ def _extract_paciente_nombre(text: str) -> Optional[str]:
                 cortar_en = re.split(r"\s+(?:-?\s*Edad|DNI|Fecha|HC|H\.C\.|OS|Obra\s+Social|Tel[eé]fono|Tel|Celular)\b", raw_name, flags=re.IGNORECASE)
                 name = cortar_en[0].strip()
                 clean_name = re.sub(r"[\d\.:\-\(\)]", "", name).strip()
-                clean_name = re.sub(r"^(?:y\s+)?(?:apellido|nombre)\s*[:\.]?\s*", "", clean_name, flags=re.IGNORECASE).strip()
+                clean_name = re.sub(r"^(?:y\s+)?(?:apellidos?|nombres?)(?:\s*/\s*s|\(s\))?\s*[:\.]?\s*", "", clean_name, flags=re.IGNORECASE).strip()
                 if len(clean_name) > 3:
                     return clean_name.strip(" ,.-")
 
@@ -248,19 +248,20 @@ def _extract_datos_extra_paciente(text: str) -> Dict[str, Optional[str]]:
                 data["fecha_nacimiento"] = normalize_fecha(d, m, y)
         except: pass
         
-    m_os = re.search(r"(?:obra social|o\.s\.|cobertura)\s*[:\.]\s*([^:\n\r]+)", text, re.IGNORECASE)
+    m_os = re.search(r"(?:obra social|o\.s\.|cobertura)\s*[:\.][ \t]*([^:\n\r]+)", text, re.IGNORECASE)
     if m_os:
         raw = m_os.group(1).strip()
         clean = re.split(r"(?i)\s+(?:n[ro°º\.]+(?:\s*de)?|afiliado|socio|credencial|beneficiario|plan|tel|direcci[oó]n)", raw)[0].strip()
         clean = re.sub(r"(?i)[\s.,\-_Nº°]+$", "", clean).strip()
-        if len(clean) > 1:
-            data["obra_social"] = clean
+        norm_os = normalize_obra_social(clean)
+        if norm_os:
+            data["obra_social"] = norm_os
     else:
         m_sres = re.search(r"(?:sres\.?|se[ñn]ores|a\s+la\s+obra\s+social|sr\s+director\s+de)\s*[:\.]?\s*(IOMA|OSDE|PAMI|Swiss\s+Medical|Galeno|Medif[eé]|OSECAC|OMINT|Medicus|IAPOS|DOSEP|UP|Sancor\s+Salud)\b", text, re.IGNORECASE)
         if m_sres:
-            data["obra_social"] = m_sres.group(1).upper()
+            data["obra_social"] = normalize_obra_social(m_sres.group(1))
 
-    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?\s*([^\n\r]+)", text, re.IGNORECASE)
+    m_af = re.search(r"(?:n[ro°º\.]?\s*de\s*)?afiliado\s*[:\.]?[ \t]*([^\n\r]+)", text, re.IGNORECASE)
     if m_af:
         raw_af = m_af.group(1).strip()
         clean_af = re.split(r"(?i)\s+(?:tel[eé]fono|tel|celular|cel|direcci[oó]n|dni|f\.?\s*nac|plan|cobertura|edad)\b", raw_af)[0].strip()
@@ -385,8 +386,19 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
             l
         )
         for p in partes:
-            if p.strip():
-                clausulas.append(p.strip())
+            if not p.strip():
+                continue
+            # Si una cláusula contiene un conector pasivo de reemplazo/rotación ("reemplazado por Y", "rotado a Y"),
+            # conservar el predicado con el fármaco previo (para marcarlo Suspendido) e iniciar nueva cláusula con Y.
+            p_sep = re.sub(
+                r'(\b(?:reemplazad[oa]|sustituid[oa]|cambiad[oa])\s+por|\brotad[oa]\s+a)\s+',
+                r'\1\n',
+                p,
+                flags=re.IGNORECASE,
+            )
+            for sp in p_sep.splitlines():
+                if sp.strip():
+                    clausulas.append(sp.strip())
 
     for clausula in clausulas:
         low = clausula.lower()
@@ -455,11 +467,11 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
             is_explicit_active = bool(re.search(r"\b(?:inicia|iniciar|inicio\s+de|comienza|comenzar|se\s+indica|se\s+solicita|solicito|solicita|receto|prescribe|prescribo|uso\s+inmediato|actualmente|contin[uú]a|mantiene|continuidad(?:\s+terap[eé]utica)?)\b", clausula_low))
             is_explicit_suspended = bool(
                 any(neg in clausula_low for neg in ["hasta", "suspende", "suspendio", "suspendió", "previo", "rotar", "discontinuar", "inicialmente", "recibio", "recibió", "abandono", "abandonó", "abandonar", "interrumpio", "interrumpió", "interrumpir", "dejo", "dejó"])
-                or re.search(r"\b(?:recibir|recibi[oó]|a\s+pesar\s+de\s+(?:recibir|tratamiento)|ven[ií]a\s+recibiendo|tratamiento\s+anterior|medicaci[oó]n\s+anterior|terapia\s+anterior|abandon[oó]|abandonar|dej[oó]\s+(?:de\s+tomar|el\s+tratamiento)?|interrumpi[oó]|interrumpir)\b", clausula_low)
-                or re.search(r"\b(?:sin\s+respuesta|falta\s+de\s+respuesta|escasa\s+eficacia|falla\s+terap[eé]utica|fracaso|intolerancia|no\s+tolera|ya\s+no|no\s+puede\s+esperarse|continu[oó]\s+brotando|sigui[oó]\s+brotando|nuevos?\s+brotes?|nuevas?\s+reca[íi]das?|increment[oó]\s+(?:su\s+)?discapacidad|cambiar\s+la\s+terapia|cambio\s+de\s+terapia|obliga\s+a\s+(?:un\s+)?cambio|cambio\s+urgente)\b", clausula_low)
+                or re.search(r"\b(?:recibir|recibi[oó]|a\s+pesar\s+de\s+(?:recibir|tratamiento)|ven[ií]a\s+recibiendo|tratamiento\s+anterior|medicaci[oó]n\s+anterior|terapia\s+anterior|abandon[oó]|abandonar|dej[oó]\s+(?:de\s+tomar|el\s+tratamiento)?|interrumpi[oó]|interrumpir|(?:reemplazad[oa]|sustituid[oa]|cambiad[oa])\s+por|rotad[oa]\s+a)\b", clausula_low)
+                or re.search(r"\b(?:sin\s+respuesta|falta\s+de\s+respuesta|escasa\s+eficacia|falla\s+terap[eé]utic[oa]|fracaso|intolerancia|no\s+tolera|ya\s+no|no\s+puede\s+esperarse|continu[oó]\s+brotando|sigui[oó]\s+brotando|nuevos?\s+brotes?|nuevas?\s+reca[íi]das?|increment[oó]\s+(?:su\s+)?discapacidad|cambiar\s+la\s+terapia|cambio\s+de\s+terapia|obliga\s+a\s+(?:un\s+)?cambio|cambio\s+urgente)\b", clausula_low)
             )
 
-            is_rotation_away = bool(re.search(r"\b(?:debe\s+(?:cambiar|rotar|pasar)|pase\s+a|cambio\s+a|obliga\s+a\s+(?:un\s+)?cambio|cambio\s+urgente)\b", clausula_low))
+            is_rotation_away = bool(re.search(r"\b(?:debe\s+(?:cambiar|rotar|pasar)|pase\s+a|cambio\s+a|obliga\s+a\s+(?:un\s+)?cambio|cambio\s+urgente|(?:reemplazad[oa]|sustituid[oa]|cambiad[oa])\s+por|rotad[oa]\s+a)\b", clausula_low))
 
             estado = "Activo"
             fin = None
@@ -635,7 +647,13 @@ def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
                 res["codigo"] = "G35"
             elif not res["diagnostico"]:
                 clean_raw = re.split(r"\.\s+(?=[A-ZÁÉÍÓÚÑ])", raw_dx)[0].strip(" .-")
-                res["diagnostico"] = clean_raw
+                clean_raw = re.sub(
+                    r"^(?:(?:adem[aá]s\s+de|sumado\s+a|junto\s+con|aparte\s+de|independientemente\s+de)\s+(?:los?|las?|lo)\s+(?:ya\s+)?(?:mencionad[oa]s?|referid[oa]s?|descript[oa]s?|citad[oa]s?|consignad[oa]s?|detallad[oa]s?)(?:\s+en\s+(?:los?\s+)?(?:antecedentes|apartados?|p[aá]rrafos?|items?)(?:\s+previos?)?)?\s*[,;:\-]\s*|(?:seg[uú]n|como)\s+(?:lo\s+)?(?:ya\s+)?(?:mencionad[oa]|referid[oa]|descript[oa]|expuesto|antedicho)\s*[,;:\-]\s*)",
+                    "",
+                    clean_raw,
+                    flags=re.IGNORECASE,
+                ).strip(" .,-")
+                res["diagnostico"] = clean_raw or None
 
     # 4. Fallback de descarte directo de enfermedades
     if not res["diagnostico"]:
@@ -1225,6 +1243,9 @@ def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = 
         borrador = _process_with_ollama(text, file_path, tipo)
         if borrador:
             borrador["meta_perfil"] = meta_perfil
+            pac = borrador.get("paciente")
+            if isinstance(pac, dict) and pac.get("obra_social"):
+                pac["obra_social"] = normalize_obra_social(pac.get("obra_social"))
             return borrador
         
     # 2. Extractor Determinista Híbrido (Capas 1, 2 y 3)
@@ -1233,7 +1254,7 @@ def process(file_path: str, medico_id: Optional[str] = None, use_ollama: bool = 
     dni = cabecera_data.get("dni") or _extract_dni(raw_text)
     paciente_nombre = cabecera_data.get("nombre") or _extract_paciente_nombre(raw_text)
     telefono = cabecera_data.get("telefono") or datos_extra.get("telefono")
-    obra_social = cabecera_data.get("obra_social") or datos_extra.get("obra_social")
+    obra_social = normalize_obra_social(cabecera_data.get("obra_social") or datos_extra.get("obra_social"))
     nro_afiliado = cabecera_data.get("nro_afiliado") or datos_extra.get("nro_afiliado")
     
     fecha_nac = datos_extra.get("fecha_nacimiento")

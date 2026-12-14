@@ -15,6 +15,7 @@ import {
   updatePaciente, 
   type PacienteBackend 
 } from "@/lib/api-pacientes"
+import { OBRAS_SOCIALES_CATALOGO } from "@/lib/obras-sociales"
 
 function PaginaEditarPaciente() {
   const router = useRouter()
@@ -139,7 +140,17 @@ function PaginaEditarPaciente() {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="obra_social">Obra Social</Label>
-                      <Input id="obra_social" value={formData.obra_social || ""} onChange={handleChange} />
+                      <Input
+                        id="obra_social"
+                        list="obras-sociales-ar"
+                        value={formData.obra_social || ""}
+                        onChange={handleChange}
+                      />
+                      <datalist id="obras-sociales-ar">
+                        {OBRAS_SOCIALES_CATALOGO.map((os) => (
+                          <option key={os} value={os} />
+                        ))}
+                      </datalist>
                     </div>
                   </div>
 

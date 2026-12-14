@@ -13,11 +13,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArrowLeft, Save, RefreshCw } from "lucide-react"
 import { createPaciente } from "@/lib/api-pacientes"
+import { OBRAS_SOCIALES_CATALOGO } from "@/lib/obras-sociales"
 
 export default function PaginaNuevoPaciente() {
   const router = useRouter()
   const [estaGuardando, setEstaGuardando] = useState(false)
   
+  const [obraSocialSelect, setObraSocialSelect] = useState("")
   const [formData, setFormData] = useState({
     nombre: "",
     apellido: "",
@@ -34,7 +36,8 @@ export default function PaginaNuevoPaciente() {
   }
 
   const handleSelectChange = (value: string) => {
-    setFormData((prev) => ({ ...prev, obra_social: value }))
+    setObraSocialSelect(value)
+    setFormData((prev) => ({ ...prev, obra_social: value === "__otra__" ? "" : value }))
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -112,14 +115,24 @@ export default function PaginaNuevoPaciente() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label>Obra Social *</Label>
-                      <Select onValueChange={handleSelectChange}>
+                      <Select value={obraSocialSelect} onValueChange={handleSelectChange}>
                         <SelectTrigger><SelectValue placeholder="Seleccione..." /></SelectTrigger>
                         <SelectContent>
-                          {["OSDE", "IOMA", "PAMI", "Swiss Medical", "Galeno", "Particular"].map(os => (
+                          {OBRAS_SOCIALES_CATALOGO.map(os => (
                             <SelectItem key={os} value={os}>{os}</SelectItem>
                           ))}
+                          <SelectItem value="__otra__">Otra (ingresar manualmente)</SelectItem>
                         </SelectContent>
                       </Select>
+                      {obraSocialSelect === "__otra__" && (
+                        <Input
+                          id="obra_social"
+                          placeholder="Escriba el nombre de la obra social..."
+                          value={formData.obra_social}
+                          onChange={handleChange}
+                          required
+                        />
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="nro_afiliado">Nro Afiliado</Label>

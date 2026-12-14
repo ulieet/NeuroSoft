@@ -34,13 +34,18 @@ export async function getPacientes(): Promise<PacienteBackend[]> {
 }
 
 export async function getPaciente(id: string): Promise<PacienteBackend | null> {
+  if (!id || !id.trim()) return null;
   try {
-    const res = await fetch(`${API_URL}/pacientes/${id}`, { cache: "no-store" });
+    const res = await fetch(`${API_URL}/pacientes/${encodeURIComponent(id.trim())}`, { cache: "no-store" });
     if (!res.ok) return null;
     return await res.json();
   } catch (error) {
     return null;
   }
+}
+
+export function normalizarDni(dni?: string | null): string {
+  return (dni || "").replace(/\D/g, "");
 }
 
 export async function getHistoriasDePaciente(idPaciente: string): Promise<HistoriaBackend[]> {
@@ -51,12 +56,12 @@ export async function getHistoriasDePaciente(idPaciente: string): Promise<Histor
     const data = await res.json();
     const todasLasHistorias = data.items || [];
 
-    const idBuscado = idPaciente.replace(/[\.\s]/g, "");
+    const idBuscado = normalizarDni(idPaciente);
+    if (!idBuscado) return [];
 
     return todasLasHistorias.filter((h: any) => {
-       const dniHistoria = h.paciente?.dni || "";
-       const dniNormalizado = dniHistoria.replace(/[\.\s]/g, "");
-       return dniNormalizado === idBuscado;
+       const dniHistoria = h.paciente?.dni ?? h.paciente?.id ?? "";
+       return normalizarDni(dniHistoria) === idBuscado;
     }).map((h: any) => ({
       id: h.id,
       fecha_consulta: h.fecha_consulta,

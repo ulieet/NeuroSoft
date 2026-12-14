@@ -11,7 +11,6 @@ export interface FiltrosHistoria {
   texto?: string
   estado?: string
   patologia?: string
-  criticidad?: string
   edad?: string
   fecha?: string
   medicamento?: string
@@ -34,7 +33,7 @@ export function FiltrosAvanzados({ filtros, onFiltrosChange, historias = [] }: F
     const setPatologias = new Set<string>()
 
     historias.forEach((h) => {
-      const pat = h.patologia || h.diagnostico
+      const pat = h.patologia || h.diagnostico || h.diagnostico_presunto
       if (pat) setPatologias.add(pat)
     })
     setPatologiasDisponibles(Array.from(setPatologias).sort())
@@ -44,10 +43,6 @@ export function FiltrosAvanzados({ filtros, onFiltrosChange, historias = [] }: F
 
   const manejarCambioInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     onFiltrosChange(e.target.id as keyof FiltrosHistoria, e.target.value);
-  }
-
-  const manejarCambioSelect = (id: keyof FiltrosHistoria, value: string) => {
-    onFiltrosChange(id, value);
   }
 
   const manejarSeleccionMultiple = (id: "patologia", value: string) => {
@@ -74,7 +69,7 @@ export function FiltrosAvanzados({ filtros, onFiltrosChange, historias = [] }: F
 
   return (
     <div className="p-4 border rounded-lg bg-muted/20 animate-in fade-in slide-in-from-top-2">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         
         <div className="space-y-2">
             <Label className="text-sm font-medium">Patologías</Label>
@@ -86,32 +81,26 @@ export function FiltrosAvanzados({ filtros, onFiltrosChange, historias = [] }: F
             </SelectContent>
             </Select>
             {patologiasSeleccionadas.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-2">
+              <div className="flex flex-wrap gap-1.5 mt-2">
                   {patologiasSeleccionadas.map(p => (
-                    <Badge key={p} variant="secondary" className="text-xs h-6 px-2">
-                        {p}
-                        <X 
-                            className="h-3 w-3 ml-1 cursor-pointer hover:text-destructive" 
-                            onClick={() => removerBadge("patologia", p)}
-                        />
+                    <Badge key={p} variant="secondary" className="text-xs h-auto min-h-6 py-0.5 px-2 max-w-full">
+                        <span className="truncate max-w-[220px]" title={p}>{p}</span>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                removerBadge("patologia", p)
+                            }}
+                            aria-label={`Quitar filtro ${p}`}
+                            className="ml-1 inline-flex shrink-0 items-center justify-center rounded-sm p-0.5 cursor-pointer hover:text-destructive hover:bg-destructive/10"
+                        >
+                            <X className="h-3 w-3" />
+                        </button>
                     </Badge>
                   ))}
               </div>
             )}
-        </div>
-
-        <div className="space-y-2">
-            <Label className="text-sm font-medium" htmlFor="criticidad">Criticidad</Label>
-            <Select value={filtros.criticidad || "todos"} onValueChange={(v) => manejarCambioSelect("criticidad", v)}>
-            <SelectTrigger id="criticidad" className="h-9"><SelectValue placeholder="Cualquiera" /></SelectTrigger>
-            <SelectContent>
-                <SelectItem value="todos">Cualquiera</SelectItem>
-                <SelectItem value="critico">Crítico</SelectItem>
-                <SelectItem value="alto">Alto</SelectItem>
-                <SelectItem value="medio">Medio</SelectItem>
-                <SelectItem value="bajo">Bajo</SelectItem>
-            </SelectContent>
-            </Select>
         </div>
         
         <div className="space-y-2">

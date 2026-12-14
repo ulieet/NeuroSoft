@@ -234,13 +234,13 @@ function PaginaDetalleHistoria() {
             apellido = nombreComp;
           }
 
-          const dniPaciente = pInfo.dni || "";
+          const dniPaciente = (pInfo.dni || "").trim();
 
           // --- CARGA DEL PERFIL COMPLETO DEL PACIENTE ---
-          // Intentamos obtener el perfil completo para no depender solo de lo que hay en la historia
-          const perfilRemoto = await getPacienteAPI(dniPaciente);
+          // Solo consultamos el maestro si la historia tiene DNI; si no, usamos los datos propios de la historia
+          const perfilRemoto = dniPaciente ? await getPacienteAPI(dniPaciente) : null;
           
-          if (perfilRemoto) {
+          if (perfilRemoto && perfilRemoto.id) {
             const pNombre = perfilRemoto.nombre || "Paciente Desconocido";
             setPaciente({
               id: String(perfilRemoto.id),
@@ -255,13 +255,16 @@ function PaginaDetalleHistoria() {
             });
           } else {
             // Fallback: Buscar en LocalStorage si el servidor no tiene el perfil completo
-            const pLocal = obtenerPacientePorId(dniPaciente);
+            const pLocal = dniPaciente ? obtenerPacientePorId(dniPaciente) : null;
             if (pLocal) {
               setPaciente(pLocal);
             } else {
-              // Si no existe perfil en ningún lado, usamos lo poco que trajo la historia
+              // Si no existe perfil en ningún lado, usamos lo que trajo la historia
               setPaciente({
-                id: dniPaciente, nombre, apellido, dni: dniPaciente,
+                id: dniPaciente || dataH.id,
+                nombre,
+                apellido: apellido || (!nombre ? "Paciente Desconocido" : ""),
+                dni: dniPaciente,
                 fechaNacimiento: pInfo.fecha_nacimiento || "", 
                 sexo: "", telefono: "", email: "", direccion: "",
                 obraSocial: pInfo.obra_social || "", 
@@ -381,7 +384,7 @@ function PaginaDetalleHistoria() {
             <Button variant="ghost" size="sm" onClick={() => router.back()}><ArrowLeft className="h-4 w-4" /></Button>
             <div className="flex-1">
               <h1 className="text-2xl font-bold text-balance">Resumen de Historia Clínica</h1>
-              <p className="text-muted-foreground">Paciente: {paciente.apellido}, {paciente.nombre}</p>
+              <p className="text-muted-foreground">Paciente: {paciente.apellido}{paciente.nombre ? `, ${paciente.nombre}` : ""}</p>
               <p className="text-sm text-muted-foreground">Fecha de Consulta: {formatearFechaVista(historia.fecha)}</p>
             </div>
           </div>
@@ -435,7 +438,10 @@ function PaginaDetalleHistoria() {
                     <div><span className="font-bold text-foreground">Obra Social:</span> <span className="ml-1">{mostrarDato(paciente.obraSocial)}</span></div>
                     <div><span className="font-bold text-foreground">Nro. Afiliado:</span> <span className="ml-1 font-mono">{mostrarDato(paciente.numeroAfiliado)}</span></div>
                 </div>
-                <Separator className="my-2"/><Button variant="outline" className="w-full sm:w-auto" onClick={() => router.push(`/pacientes/detalle?id=${paciente.dni}`)}><User className="mr-2 h-4 w-4" />Ver Perfil Completo</Button>
+                <Separator className="my-2"/>
+                {paciente.dni && (
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => router.push(`/pacientes/detalle?id=${paciente.dni}`)}><User className="mr-2 h-4 w-4" />Ver Perfil Completo</Button>
+                )}
               </CardContent>
             </Card>
 

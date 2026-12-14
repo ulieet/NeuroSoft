@@ -79,18 +79,6 @@ export function MedicalLayout({ children, currentPage = "dashboard" }: MedicalLa
               </a>
             ))}
           </nav>
-          <div className="p-4 border-t border-border">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-8 h-8 bg-secondary rounded-full flex items-center justify-center">
-                <span className="text-sm font-medium text-secondary-foreground">DR</span>
-              </div>
-              <div>
-                <p className="text-sm font-medium text-card-foreground">Dr. Facundo Lopez</p>
-                <p className="text-xs text-muted-foreground">Neurólogo</p>
-              </div>
-            </div>
-            
-          </div>
         </div>
       </div>
 

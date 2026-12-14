@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.services import storage_service
+from app.utils.normalize import normalize_obra_social
 
 PACIENTES_DIR = "./data/pacientes"
 
@@ -23,7 +24,7 @@ def upsert_paciente_from_nlp(paciente_data: Dict[str, Any]) -> Optional[Dict[str
         "dni": dni,
         "nombre": paciente_data.get("nombre") or paciente_existente.get("nombre"),
         "fecha_nacimiento": paciente_data.get("fecha_nacimiento") or paciente_existente.get("fecha_nacimiento"),
-        "obra_social": paciente_data.get("obra_social") or paciente_existente.get("obra_social"),
+        "obra_social": normalize_obra_social(paciente_data.get("obra_social")) or normalize_obra_social(paciente_existente.get("obra_social")),
         "nro_afiliado": paciente_data.get("nro_afiliado") or paciente_existente.get("nro_afiliado"),
         "ultima_actualizacion": datetime.now().isoformat(),
         "observaciones": paciente_existente.get("observaciones", ""),
@@ -59,7 +60,7 @@ def crear_nuevo_paciente(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "dni": dni,
         "nombre": data.get("nombre"),
         "fecha_nacimiento": data.get("fecha_nacimiento"),
-        "obra_social": data.get("obra_social"),
+        "obra_social": normalize_obra_social(data.get("obra_social")),
         "nro_afiliado": data.get("nro_afiliado"),
         "observaciones": data.get("observaciones", ""),
         "ultima_actualizacion": datetime.now().isoformat(),
@@ -83,7 +84,7 @@ def crear_paciente_manual(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "dni": dni,
         "nombre": data.get("nombre"),
         "fecha_nacimiento": data.get("fecha_nacimiento"),
-        "obra_social": data.get("obra_social"),
+        "obra_social": normalize_obra_social(data.get("obra_social")),
         "nro_afiliado": data.get("nro_afiliado"),
         "observaciones": data.get("observaciones", ""),
         "ultima_actualizacion": datetime.now().isoformat(),
@@ -102,6 +103,9 @@ def update_paciente(id_paciente: str, data: Dict[str, Any]) -> Optional[Dict[str
         return None
 
     try:
+        if "obra_social" in data:
+            data = dict(data)
+            data["obra_social"] = normalize_obra_social(data.get("obra_social"))
         paciente_actual.update(data)
         paciente_actual["ultima_actualizacion"] = datetime.now().isoformat()
         return storage_service.save_paciente(paciente_actual, pacientes_dir=PACIENTES_DIR)
