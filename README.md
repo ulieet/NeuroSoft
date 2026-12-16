@@ -79,6 +79,7 @@ NeuroDatAR es una plataforma web full-stack diseñada para profesionales de neur
 │
 ├── docker-compose.yml                # Orquestación de PostgreSQL 15 + Backend + Frontend
 ├── Iniciar_NeuroSoft.bat             # Script de arranque rápido con Docker en Windows
+├── Iniciar_NeuroSoft_Local.bat       # Script de arranque local en Windows (sin Docker)
 ├── Cambiar_Modo_Demo.bat             # Menú interactivo en Windows para alternar entorno Demo / Real
 └── ARQUITECTURA.md                   # Diseño de arquitectura, DER y pipeline NLP
 ```
@@ -120,6 +121,10 @@ Una vez levantados los servicios:
 ---
 
 ### Opción 2: Desarrollo Local (sin Docker)
+
+> En Windows podés iniciar **Backend + Frontend automáticamente** con doble clic en `Iniciar_NeuroSoft_Local.bat` (crea el entorno virtual e instala dependencias si faltan y abre `http://localhost:3000`).
+
+O manualmente paso a paso:
 
 #### 1. Backend (FastAPI)
 
