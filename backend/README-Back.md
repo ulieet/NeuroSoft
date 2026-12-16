@@ -19,13 +19,13 @@ El backend de **NeuroDatAR** está desarrollado en **Python (FastAPI)** y sigue 
    * **Modo por defecto (`use_ollama=False`)**: Pipeline determinista y veloz sin alucinaciones:
      * **Capa 0 (`extract_text.py`)**: Lectura física según extensión (`pdfplumber` para `.pdf`, `python-docx` para `.docx`, `antiword` vía `subprocess` para `.doc` antiguos).
      * **Capa 0.5 (`document_normalizer.py`)**: Reconstrucción de cortes de línea, aislamiento de cabecera administrativa (primeras 15 líneas) y normalización textual.
-     * **Perfiles por médico (`profile_service.py`)**: Reglas aprobadas por `medico_id`.
-     * **Capa 1 (`nlp_service.py`, `patterns.py`, `normalize.py`)**: Segmentación de secciones y extracción con *scope* local de diagnóstico CIE-10, forma evolutiva, EDSS, tratamientos DMT/soporte y estudios (RMN, LCR/BOC, potenciales evocados, laboratorios).
+     * **Capa 1 (`nlp_service.py`, `patterns.py`, `normalize.py`)**: Segmentación de secciones y extracción con *scope* local de diagnóstico CIE-10 (descartando marcadores genéricos como *"paciente en estudio"*), forma evolutiva, EDSS, tratamientos DMT/soporte y estudios (RMN, LCR/BOC, potenciales evocados, laboratorios).
    * **Modo Ollama opcional (`use_ollama=True`)**: Puede delegar en una instancia local de Ollama (`http://localhost:11434`, modelo `qwen2.5:3b`) con fallback automático al motor determinista.
 
-3. **Validación por Excepción, Vinculación Secundaria y Deduplicación**:
-   * **Triaje de calidad (`evaluate_quality_alerts`)**: al importar, las historias con Nombre, DNI, Fecha y Diagnóstico (o presunto) completos se auto-validan (`estado: "validada"`, `auto_validada: true`); solo quedan en `pendiente_validacion` las historias con `alertas_validacion` específicas (`Falta DNI`, `Falta fecha`, `Falta diagnóstico`, `Falta nombre`).
-   * **Vinculación secundaria y en bloque (`patient_service.resolve_dni_from_master`)**: historias sin DNI se vinculan automáticamente por Nº de afiliado o coincidencia unívoca de nombre, y al completar un DNI en `PATCH /historias/{id}/validacion` se resuelven en bloque las demás historias pendientes del mismo paciente.
+3. **Validación por Excepción, Integridad y Deduplicación**:
+   * **Triaje de calidad (`evaluate_quality_alerts`)**: al importar, las historias con Nombre, DNI, Fecha y Diagnóstico (o presunto válido) completos se auto-validan (`estado: "validada"`, `auto_validada: true`); solo quedan en `pendiente_validacion` las historias con `alertas_validacion` específicas (`Falta DNI`, `Falta fecha`, `Falta diagnóstico`, `Falta nombre`, `Falta género`).
+   * **Vinculación secundaria segura (`patient_service.resolve_dni_from_master`)**: historias sin DNI se vinculan por Nº de afiliado o coincidencia unívoca de nombre **validando compatibilidad de nombre y fecha de nacimiento** para evitar cruces de grupo familiar, y al completar un DNI en `PATCH /historias/{id}/validacion` se resuelven en bloque las demás historias pendientes del mismo paciente.
+   * **Validadores de entrada (`app/utils/validators.py`)**: validación estricta de DNI (6–9 dígitos y `409 Conflict` ante duplicados o conflictos de identidad), fechas válidas no futuras, EDSS (`0.0–10.0` en pasos de `0.5`) y textos obligatorios no vacíos.
    * **Deduplicación**: clave única (`dedup_key`) basada en DNI, fecha de consulta y hash corto del texto original (`UNIQUE` en PostgreSQL / verificación en `storage_service.py` en modo JSON).
 
 4. **Gestión de Pacientes y Analítica de Cohorte (`patient_service.py`, `report_service.py`)**:
@@ -43,8 +43,7 @@ backend/
 │   ├── api/
 │   │   ├── historias.py        # CRUD y validación individual/masiva de historias
 │   │   ├── importaciones.py    # Subida individual y por lote (ZIP/múltiples) con jobs
-│   │   ├── medicos.py          # Perfiles por médico, feedback, sugerencias y eval A/B
-│   │   ├── pacientes.py        # CRUD maestro de pacientes (borrado en cascada y fusión de duplicados)
+│   │   ├── pacientes.py        # CRUD maestro de pacientes (borrado en cascada, duplicados 409 y fusión)
 │   │   └── reportes.py         # Estadísticas globales de cohorte (/reportes/general)
 │   │
 │   ├── db/
@@ -55,10 +54,7 @@ backend/
 │   │   ├── storage_service.py  # Capa unificada PostgreSQL+JSONB / fallback archivos JSON
 │   │   ├── nlp_service.py      # Motor de NLP en capas (+ Ollama opcional)
 │   │   ├── patient_service.py  # Lógica de negocio maestro de pacientes
-│   │   ├── report_service.py   # Agregación y cálculo de métricas clínicas (NEDA-3, ARR)
-│   │   ├── profile_service.py  # Gestión de perfiles médicos y registro de feedback
-│   │   ├── feedback_analyzer.py# Análisis estadístico de correcciones de validación
-│   │   └── eval_service.py     # Evaluación A/B (Baseline vs Perfil Activo)
+│   │   └── report_service.py   # Agregación y cálculo de métricas clínicas (NEDA-3, ARR)
 │   │
 │   ├── utils/
 │   │   ├── document_normalizer.py # Capa 0.5: reconstrucción y cabecera administrativa
@@ -66,16 +62,19 @@ backend/
 │   │   ├── gender.py              # Normalización e inferencia offline de género (gender-guesser)
 │   │   ├── normalize.py           # Normalizadores de fechas, EDSS y moléculas
 │   │   ├── patterns.py            # Expresiones regulares precompiladas
-│   │   └── segmenter.py           # Segmentación de secciones clínicas
+│   │   └── validators.py          # Validaciones de DNI, fechas, EDSS y textos obligatorios
 │   │
 │   └── main.py                 # Punto de entrada FastAPI (lifespan + /health)
 │
 ├── data/                       # Almacenamiento JSON local / fallback
 │   ├── historias/
 │   ├── pacientes/
-│   ├── jobs/
-│   ├── feedback_medicos/
-│   └── perfiles_medicos/
+│   └── jobs/
+│
+├── demo_docs/                  # 3 documentos .docx ficticios listos para demostrar importación en vivo
+├── scripts/
+│   ├── generar_demo.py         # Genera dataset sintético con evolución longitudinal
+│   └── modo_demo.py            # Alternador seguro entre MODO DEMO y MODO REAL (con backup automático)
 │
 ├── tests/
 │   └── test_hybrid_storage.py     # Pruebas automatizadas de persistencia híbrida
@@ -83,10 +82,7 @@ backend/
 ├── tools/
 │   ├── verify_ingestion_suite.py  # Suite de regresión (20 casos)
 │   ├── audit_cohort_batch.py      # Auditoría masiva por lotes
-│   ├── simulate_frontend_view.py  # Simulación de renderizado en frontend
-│   ├── discover_profile.py        # Análisis empírico de corpus
-│   ├── migrate_json_to_postgres.py# Migración idempotente de ./data/*.json a PostgreSQL
-│   └── reprocess_pending_drafts.py# Reprocesamiento seguro de borradores pendientes
+│   └── migrate_json_to_postgres.py# Migración idempotente de ./data/*.json a PostgreSQL
 │
 ├── uploads/                    # Archivos físicos originales subidos
 ├── .env.example                # Ejemplo de configuración (DATABASE_URL)
@@ -103,7 +99,6 @@ backend/
 * **Historias:** `POST /historias`, `GET /historias`, `GET /historias/{id}`, `GET /historias/{id}/borrador`, `PATCH /historias/{id}/validacion`, `POST /historias/validacion-masiva`, `GET /historias/{id}/archivo`, `DELETE /historias/{id}`, `DELETE /historias`
 * **Pacientes:** `GET /pacientes`, `GET /pacientes/{id}`, `POST /pacientes`, `PUT /pacientes/{id}`, `DELETE /pacientes/{id}`, `POST /pacientes/{id_origen}/fusionar/{id_destino}`
 * **Reportes:** `GET /reportes/general`
-* **Médicos / Perfiles:** `GET /medicos/{id}/perfil`, `GET /medicos/{id}/feedback`, `GET /medicos/{id}/sugerencias`, `POST /medicos/{id}/sugerencias/aprobar`, `GET /medicos/{id}/historial`, `POST /medicos/{id}/evaluar`
 
 ---
 
