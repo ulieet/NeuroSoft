@@ -28,8 +28,10 @@ El backend de **NeuroDatAR** está desarrollado en **Python (FastAPI)** y sigue 
    * **Vinculación secundaria y en bloque (`patient_service.resolve_dni_from_master`)**: historias sin DNI se vinculan automáticamente por Nº de afiliado o coincidencia unívoca de nombre, y al completar un DNI en `PATCH /historias/{id}/validacion` se resuelven en bloque las demás historias pendientes del mismo paciente.
    * **Deduplicación**: clave única (`dedup_key`) basada en DNI, fecha de consulta y hash corto del texto original (`UNIQUE` en PostgreSQL / verificación en `storage_service.py` en modo JSON).
 
-4. **Analítica de Cohorte (`report_service.py`)**:
-   * Separa la subcohorte de Esclerosis Múltiple (`G35` / CIS), calcula **NEDA-3 con desglose** (RMN reciente $\le 18$ meses, brotes y progresión EDSS), **ARR**, **tiempo a EDSS 6.0**, **actividad RMN bianual** deduplicada por paciente e inferencia offline de género mediante `gender-guesser`.
+4. **Gestión de Pacientes y Analítica de Cohorte (`patient_service.py`, `report_service.py`)**:
+   * **Fusión de pacientes duplicados (`POST /pacientes/{id_origen}/fusionar/{id_destino}`)**: reasigna todas las historias del paciente origen al destino, completa campos vacíos sin pisar datos confirmados y elimina el duplicado maestro.
+   * **Detección de género offline (`app/utils/gender.py`)**: resuelve género confirmado o presunto mediante `gender-guesser` sin pisar valores ya confirmados.
+   * **Analítica de cohorte (`report_service.py`)**: separa la subcohorte de Esclerosis Múltiple (`G35` / CIS), calcula **NEDA-3 con desglose** (RMN reciente $\le 18$ meses, brotes y progresión EDSS), **ARR**, **tiempo a EDSS 6.0**, **actividad RMN bianual** deduplicada por paciente, **alertas clínicas recientes** y **análisis estratificado por género** (incluyendo mujeres en edad fértil).
 
 ---
 
@@ -42,7 +44,7 @@ backend/
 │   │   ├── historias.py        # CRUD y validación individual/masiva de historias
 │   │   ├── importaciones.py    # Subida individual y por lote (ZIP/múltiples) con jobs
 │   │   ├── medicos.py          # Perfiles por médico, feedback, sugerencias y eval A/B
-│   │   ├── pacientes.py        # CRUD maestro de pacientes (borrado en cascada)
+│   │   ├── pacientes.py        # CRUD maestro de pacientes (borrado en cascada y fusión de duplicados)
 │   │   └── reportes.py         # Estadísticas globales de cohorte (/reportes/general)
 │   │
 │   ├── db/
@@ -61,8 +63,10 @@ backend/
 │   ├── utils/
 │   │   ├── document_normalizer.py # Capa 0.5: reconstrucción y cabecera administrativa
 │   │   ├── extract_text.py        # Lectura física (pdfplumber, docx, antiword)
+│   │   ├── gender.py              # Normalización e inferencia offline de género (gender-guesser)
 │   │   ├── normalize.py           # Normalizadores de fechas, EDSS y moléculas
-│   │   └── patterns.py            # Expresiones regulares precompiladas
+│   │   ├── patterns.py            # Expresiones regulares precompiladas
+│   │   └── segmenter.py           # Segmentación de secciones clínicas
 │   │
 │   └── main.py                 # Punto de entrada FastAPI (lifespan + /health)
 │
@@ -72,6 +76,9 @@ backend/
 │   ├── jobs/
 │   ├── feedback_medicos/
 │   └── perfiles_medicos/
+│
+├── tests/
+│   └── test_hybrid_storage.py     # Pruebas automatizadas de persistencia híbrida
 │
 ├── tools/
 │   ├── verify_ingestion_suite.py  # Suite de regresión (20 casos)
@@ -94,7 +101,7 @@ backend/
 * **Estado:** `GET /`, `GET /health` *(informa `persistence_mode`)*
 * **Importaciones:** `POST /importaciones/historias`, `POST /importaciones/lote`, `GET /importaciones/job/{job_id}`
 * **Historias:** `POST /historias`, `GET /historias`, `GET /historias/{id}`, `GET /historias/{id}/borrador`, `PATCH /historias/{id}/validacion`, `POST /historias/validacion-masiva`, `GET /historias/{id}/archivo`, `DELETE /historias/{id}`, `DELETE /historias`
-* **Pacientes:** `GET /pacientes`, `GET /pacientes/{id}`, `POST /pacientes`, `PUT /pacientes/{id}`, `DELETE /pacientes/{id}`
+* **Pacientes:** `GET /pacientes`, `GET /pacientes/{id}`, `POST /pacientes`, `PUT /pacientes/{id}`, `DELETE /pacientes/{id}`, `POST /pacientes/{id_origen}/fusionar/{id_destino}`
 * **Reportes:** `GET /reportes/general`
 * **Médicos / Perfiles:** `GET /medicos/{id}/perfil`, `GET /medicos/{id}/feedback`, `GET /medicos/{id}/sugerencias`, `POST /medicos/{id}/sugerencias/aprobar`, `GET /medicos/{id}/historial`, `POST /medicos/{id}/evaluar`
 
@@ -110,9 +117,10 @@ docker compose up --build
 ### Opción B: Local (sin Docker, con fallback JSON o PostgreSQL externo)
 ```bash
 cd backend
-source venv/Scripts/activate
 python -m venv venv
-# Windows: venv\Scripts\activate | Linux: source venv/bin/activate
+# Windows (PowerShell): .\venv\Scripts\Activate.ps1
+# Windows (CMD):        venv\Scripts\activate.bat
+# Linux / macOS:        source venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```

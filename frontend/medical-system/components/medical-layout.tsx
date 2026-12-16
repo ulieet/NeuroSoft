@@ -4,7 +4,7 @@ import type React from "react"
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { FileText, Users, BarChart3, Menu, X, LogOut, Stethoscope, TrendingUp } from "lucide-react"
+import { FileText, Users, BarChart3, Menu, X, TrendingUp } from "lucide-react"
 
 interface MedicalLayoutProps {
   children: React.ReactNode
@@ -28,10 +28,13 @@ export function MedicalLayout({ children, currentPage = "dashboard" }: MedicalLa
         <div className="fixed inset-0 bg-gray-600 bg-opacity-75" onClick={() => setSidebarOpen(false)} />
         <div className="fixed inset-y-0 left-0 flex w-64 flex-col bg-card border-r border-border">
           <div className="flex h-16 items-center justify-between px-4">
-            <div className="flex items-center gap-2">
-              <Stethoscope className="h-8 w-8 text-secondary" />
-              <span className="text-lg font-semibold text-card-foreground">NeuroDatAR</span>
-            </div>
+            <a href="/" className="flex items-center gap-2.5">
+              <img src="/icono.png" alt="NeuroDatAR" className="h-9 w-9 object-contain shrink-0" />
+              <span className="text-xl font-bold tracking-tight">
+                <span className="text-[#114668]">Neuro</span>
+                <span className="text-[#0A87C7]">DatAR</span>
+              </span>
+            </a>
             <Button variant="ghost" size="sm" onClick={() => setSidebarOpen(false)}>
               <X className="h-5 w-5" />
             </Button>
@@ -58,10 +61,13 @@ export function MedicalLayout({ children, currentPage = "dashboard" }: MedicalLa
       <div className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col">
         <div className="flex flex-col grow bg-card border-r border-border">
           <div className="flex h-16 items-center px-4">
-            <div className="flex items-center gap-2">
-              <Stethoscope className="h-8 w-8 text-secondary" />
-              <span className="text-lg font-semibold text-card-foreground">NeuroDatAR</span>
-            </div>
+            <a href="/" className="flex items-center gap-2.5">
+              <img src="/icono.png" alt="NeuroDatAR" className="h-9 w-9 object-contain shrink-0" />
+              <span className="text-xl font-bold tracking-tight">
+                <span className="text-[#114668]">Neuro</span>
+                <span className="text-[#0A87C7]">DatAR</span>
+              </span>
+            </a>
           </div>
           <nav className="flex-1 space-y-1 px-2 py-4">
             {navigation.map((item) => (

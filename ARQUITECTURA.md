@@ -87,7 +87,7 @@ El backend implementa una arquitectura modular por capas con tolerancia a fallos
   - **Modo Fallback Offline (`./backend/data/`)**: Si `DATABASE_URL` no está definido o PostgreSQL no responde, `storage_service.py` opera automáticamente sobre archivos `.json` locales (`./data/pacientes/`, `./data/historias/`, `./data/jobs/`), manteniendo el sistema 100% operativo en entornos sin Docker/SQL.
   - **Archivos físicos**: Los `.doc`, `.docx` y `.pdf` originales se conservan en `./backend/uploads/` y la base guarda únicamente la referencia (`nombre_archivo`).
 
-### ¿Por qué PostgreSQL + `JSONB` en NeuroSoft?
+### ¿Por qué PostgreSQL + `JSONB` en NeuroDatAR?
 1. **Integridad clínica y ACID**: Garantiza transacciones seguras en validaciones concurrentes, borrado en cascada de historias al eliminar un paciente y deduplicación atómica (`UNIQUE dedup_key`).
 2. **Consultas rápidas sin escaneo de disco**: Evita recorrer todos los archivos `.json` con `os.listdir()` al listar historias, chequear duplicados o generar estadísticas globales.
 3. **Flexibilidad ante la heterogeneidad del NLP**: `JSONB` absorbe variaciones estructurales y nuevos campos clínicos extraídos sin frenar el desarrollo del extractor.
@@ -144,6 +144,7 @@ flowchart LR
 | **Pacientes** | `POST /pacientes` | Registra un paciente manualmente. |
 | **Pacientes** | `PUT /pacientes/{id_paciente}` | Actualiza los datos de un paciente. |
 | **Pacientes** | `DELETE /pacientes/{id_paciente}` | Eliminación en cascada del paciente y todas sus historias asociadas. |
+| **Pacientes** | `POST /pacientes/{id_origen}/fusionar/{id_destino}` | Fusiona un paciente duplicado en otro existente reasignando sus historias y completando campos vacíos. |
 | **Reportes** | `GET /reportes/general` | Calcula estadísticas globales de cohorte (NEDA-3, ARR, BOC, RMN, uso de DMT). |
 | **Médicos** | `GET /medicos/{medico_id}/perfil` | Obtiene el perfil activo de reglas del médico. |
 | **Médicos** | `GET /medicos/{medico_id}/feedback` | Devuelve eventos crudos de correcciones registradas al validar. |

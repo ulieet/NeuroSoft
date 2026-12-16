@@ -13,8 +13,9 @@ export const metadata: Metadata = {
   description: "Sistema profesional para la gestión de historias clínicas neurológicas",
   
   icons: {
-    icon: "/icono.png", 
-  
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
+    apple: "/favicon.png",
   },
 }
 
