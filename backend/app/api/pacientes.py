@@ -2,6 +2,7 @@ import os
 from fastapi import APIRouter, HTTPException
 from typing import Dict, Any
 from app.services import nlp_service, patient_service, storage_service
+from app.utils.validators import validate_and_normalize_date, validate_dni_value, validate_non_empty_text
 
 router = APIRouter()
 
@@ -70,7 +71,18 @@ def eliminar_paciente(id_paciente: str):
 
 @router.put("/pacientes/{id_paciente}", summary="Actualizar datos de paciente")
 def actualizar_paciente(id_paciente: str, data: Dict[str, Any]):
-    paciente = patient_service.update_paciente(id_paciente, data)
+    data_limpia = dict(data)
+    if "nombre" in data_limpia:
+        data_limpia["nombre"] = validate_non_empty_text(data_limpia.get("nombre"), "Nombre")
+    if "fecha_nacimiento" in data_limpia:
+        data_limpia["fecha_nacimiento"] = validate_and_normalize_date(
+            data_limpia.get("fecha_nacimiento"),
+            "Fecha de Nacimiento",
+            required=False,
+            allow_future=False,
+        )
+
+    paciente = patient_service.update_paciente(id_paciente, data_limpia)
     if not paciente:
         raise HTTPException(status_code=404, detail="Paciente no encontrado")
 
@@ -103,7 +115,30 @@ def actualizar_paciente(id_paciente: str, data: Dict[str, Any]):
 
 @router.post("/pacientes", summary="Registrar paciente manualmente")
 def registrar_paciente(data: Dict[str, Any]):
-    paciente = patient_service.crear_paciente_manual(data)
+    clean_id = validate_dni_value(data.get("dni"), required=True)
+    nombre_limpio = validate_non_empty_text(data.get("nombre"), "Nombre")
+    fecha_nac_norm = validate_and_normalize_date(
+        data.get("fecha_nacimiento"),
+        "Fecha de Nacimiento",
+        required=False,
+        allow_future=False,
+    )
+
+    existente = patient_service.get_paciente_by_id(clean_id)
+    if existente:
+        nombre_ex = existente.get("nombre") or "Sin nombre"
+        raise HTTPException(
+            status_code=409,
+            detail=f"Ya existe un paciente registrado con el DNI {clean_id} ({nombre_ex}).",
+        )
+
+    payload_limpio = {
+        **data,
+        "dni": clean_id,
+        "nombre": nombre_limpio,
+        "fecha_nacimiento": fecha_nac_norm,
+    }
+    paciente = patient_service.crear_paciente_manual(payload_limpio)
     if not paciente:
         raise HTTPException(status_code=400, detail="Error al crear el registro del paciente")
     return paciente

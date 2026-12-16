@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation"
 import { MedicalLayout } from "@/components/medical-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { ArrowLeft, Edit, FileText, Plus, RefreshCw, Trash, User, Calendar } from "lucide-react"
+import { ArrowLeft, Edit, FileText, Plus, RefreshCw, Trash, User, Calendar, Lock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
@@ -31,6 +31,7 @@ import {
 
 import { eliminarHistoriaRemota } from "@/lib/api-historias"
 import { useToast } from "@/components/ui/use-toast"
+import { usePrivacy } from "@/components/privacy-provider"
 
 const formatearFechaVista = (fechaStr?: string | null) => {
   if (!fechaStr) return "-";
@@ -83,6 +84,7 @@ function PaginaDetallePaciente() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const { toast } = useToast()
+  const { privacyMode, formatNombre, formatDni, formatFechaNacimiento, formatAfiliado, blurClass } = usePrivacy()
   const patientId = searchParams.get("id")
 
   const [paciente, setPaciente] = useState<PacienteBackend | null>(null)
@@ -180,8 +182,10 @@ function PaginaDetallePaciente() {
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div className="flex-1">
-            <h1 className="text-2xl font-bold">{paciente.nombre}</h1>
-            <p className="text-muted-foreground">DNI: {paciente.dni}</p>
+            <h1 className="text-2xl font-bold">{formatNombre(paciente.nombre, paciente.dni)}</h1>
+            <p className="text-muted-foreground">
+              DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span>
+            </p>
           </div>
         </div>
 
@@ -196,17 +200,21 @@ function PaginaDetallePaciente() {
               <CardContent>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <p className="text-sm font-medium text-muted-foreground">Nombre</p>
-                    <p>{paciente.nombre}</p>
+                    <p className="text-sm font-medium text-muted-foreground">
+                      {privacyMode ? "Identificador" : "Nombre"}
+                    </p>
+                    <p>{formatNombre(paciente.nombre, paciente.dni)}</p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">DNI</p>
-                    <p className="font-mono">{paciente.dni}</p>
+                    <p className={`font-mono ${privacyMode ? blurClass : ""}`}>{formatDni(paciente.dni)}</p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Nacimiento</p>
                     <p>
-                      {formatearFechaVista(paciente.fecha_nacimiento)}
+                      <span className={privacyMode ? blurClass : ""}>
+                        {formatFechaNacimiento(paciente.fecha_nacimiento, formatearFechaVista(paciente.fecha_nacimiento))}
+                      </span>
                       {(() => {
                         const edad = calcularEdad(paciente.fecha_nacimiento);
                         return edad !== null ? (
@@ -302,7 +310,7 @@ function PaginaDetallePaciente() {
                 <p className="text-sm font-medium text-muted-foreground">Obra Social</p>
                 <Badge variant="outline" className="mt-1">{paciente.obra_social || "N/A"}</Badge>
                 <p className="text-sm font-medium text-muted-foreground mt-4">Nro Afiliado</p>
-                <p className="font-mono">{paciente.nro_afiliado || "-"}</p>
+                <p className={`font-mono ${privacyMode ? blurClass : ""}`}>{formatAfiliado(paciente.nro_afiliado)}</p>
               </CardContent>
             </Card>
 
@@ -314,8 +322,30 @@ function PaginaDetallePaciente() {
                   onClick={() => router.push(`/historias/nuevo?pacienteId=${patientId}`)}>
           <Plus className="mr-2 h-4 w-4" /> Nueva Historia</Button>
                 
-                <Button variant="outline" className="w-full" onClick={() => router.push(`/pacientes/editar?id=${paciente.id}`)}>
-                  <Edit className="mr-2 h-4 w-4" /> Editar Datos
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    if (privacyMode) {
+                      toast({
+                        title: "Edición bloqueada en Modo Privacidad",
+                        description: "Desactivá el Modo Privacidad en la barra superior para editar los datos del paciente.",
+                      })
+                      return
+                    }
+                    router.push(`/pacientes/editar?id=${paciente.id}`)
+                  }}
+                  title={privacyMode ? "Bloqueado mientras el Modo Privacidad está activo" : "Editar datos del paciente"}
+                >
+                  {privacyMode ? (
+                    <>
+                      <Lock className="mr-2 h-4 w-4" /> Editar bloqueado
+                    </>
+                  ) : (
+                    <>
+                      <Edit className="mr-2 h-4 w-4" /> Editar Datos
+                    </>
+                  )}
                 </Button>
                 
                 <AlertDialog>

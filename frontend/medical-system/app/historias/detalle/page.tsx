@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/components/ui/use-toast"
 import { useAppDialog } from "@/components/app-dialog-provider"
+import { usePrivacy } from "@/components/privacy-provider"
 import { 
   ArrowLeft, 
   Edit, 
@@ -30,7 +31,8 @@ import {
   Clock,
   ShieldCheck,
   Download,
-  Users
+  Users,
+  Lock
 } from "lucide-react"
 
 import {
@@ -198,7 +200,16 @@ function PaginaDetalleHistoria() {
   const router = useRouter()
   const historiaId = searchParams.get("id")
   const { toast } = useToast()
-  const dialog = useAppDialog() 
+  const dialog = useAppDialog()
+  const {
+    privacyMode,
+    formatNombre,
+    formatDni,
+    formatFechaNacimiento,
+    formatAfiliado,
+    sanitizeText,
+    blurClass,
+  } = usePrivacy() 
 
   const [historia, setHistoria] = useState<HistoriaClinica | null>(null)
   const [paciente, setPaciente] = useState<Paciente | null>(null)
@@ -405,6 +416,13 @@ function PaginaDetalleHistoria() {
   }
 
   const descargarArchivo = () => {
+    if (privacyMode) {
+      toast({
+        title: "Descarga bloqueada en Modo Privacidad",
+        description: "Desactivá el Modo Privacidad en la barra superior para abrir el documento original.",
+      });
+      return;
+    }
     const url = `${BASE_URL}/historias/${historiaId}/archivo`;
     window.open(url, '_blank');
   };
@@ -426,7 +444,7 @@ function PaginaDetalleHistoria() {
             <div className="flex-1">
               <h1 className="text-2xl font-bold text-balance">Resumen de Historia Clínica</h1>
               <p className="text-muted-foreground">
-                Paciente: {paciente.apellido && paciente.nombre ? `${paciente.apellido}, ${paciente.nombre}` : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+                Paciente: {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
               </p>
               <p className="text-sm text-muted-foreground">Fecha de Consulta: {formatearFechaVista(historia.fecha)}</p>
             </div>
@@ -438,9 +456,10 @@ function PaginaDetalleHistoria() {
                 variant="outline" 
                 className="border-[#003e66] text-[#003e66] hover:bg-blue-50"
                 onClick={descargarArchivo}
+                title={privacyMode ? "Bloqueado mientras el Modo Privacidad está activo" : "Abrir documento original"}
             >
                 <Download className="mr-2 h-4 w-4" />
-                Abrir Original
+                {privacyMode ? "Original bloqueado" : "Abrir Original"}
             </Button>
 
             {historia.estado !== "validada" && (
@@ -454,9 +473,25 @@ function PaginaDetalleHistoria() {
               </Button>
             )}
 
-            <Button variant="outline" asChild>
-              <a href={`/historias/editar?id=${historia.id}`}><Edit className="mr-2 h-4 w-4" />Editar</a>
-            </Button>
+            {privacyMode ? (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  toast({
+                    title: "Edición bloqueada en Modo Privacidad",
+                    description: "Desactivá el Modo Privacidad en la barra superior para editar esta historia clínica.",
+                  })
+                }
+                title="Bloqueado mientras el Modo Privacidad está activo"
+              >
+                <Lock className="mr-2 h-4 w-4" />
+                Editar bloqueado
+              </Button>
+            ) : (
+              <Button variant="outline" asChild>
+                <a href={`/historias/editar?id=${historia.id}`}><Edit className="mr-2 h-4 w-4" />Editar</a>
+              </Button>
+            )}
             
             <AlertDialog>
               <AlertDialogTrigger asChild><Button variant="destructive" size="sm" disabled={estaEliminando}>{estaEliminando ? <RefreshCw className="mr-2 h-4 w-4 animate-spin"/> : <Trash className="mr-2 h-4 w-4" />}Eliminar</Button></AlertDialogTrigger>
@@ -474,20 +509,31 @@ function PaginaDetalleHistoria() {
               <CardHeader><CardTitle>Datos del Paciente</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <div className="font-semibold text-lg">
-                  {paciente.apellido && paciente.nombre ? `${paciente.apellido}, ${paciente.nombre}` : (paciente.apellido || paciente.nombre || "Paciente Desconocido")}
+                  {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                    <div><span className="font-bold text-foreground">DNI:</span> <span className="font-mono ml-1">{mostrarDato(paciente.dni)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">DNI:</span>{" "}
+                      <span className={`font-mono ml-1 ${privacyMode ? blurClass : ""}`}>{formatDni(paciente.dni)}</span>
+                    </div>
                     <div>
                       <span className="font-bold text-foreground">Género:</span>{" "}
                       <span className="ml-1">
                         {paciente.sexo === "F" ? "Femenino" : paciente.sexo === "M" ? "Masculino" : "Sin definir"}
                       </span>
                     </div>
-                    <div><span className="font-bold text-foreground">Nacimiento:</span> <span className="ml-1">{formatearFechaVista(paciente.fechaNacimiento)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">Nacimiento:</span>{" "}
+                      <span className={`ml-1 ${privacyMode ? blurClass : ""}`}>
+                        {formatFechaNacimiento(paciente.fechaNacimiento, formatearFechaVista(paciente.fechaNacimiento))}
+                      </span>
+                    </div>
                     <div><span className="font-bold text-foreground">Edad:</span> <span className="ml-1">{obtenerEdadPaciente(paciente.fechaNacimiento)} años</span></div>
                     <div><span className="font-bold text-foreground">Obra Social:</span> <span className="ml-1">{mostrarDato(paciente.obraSocial)}</span></div>
-                    <div><span className="font-bold text-foreground">Nro. Afiliado:</span> <span className="ml-1 font-mono">{mostrarDato(paciente.numeroAfiliado)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">Nro. Afiliado:</span>{" "}
+                      <span className={`ml-1 font-mono ${privacyMode ? blurClass : ""}`}>{formatAfiliado(paciente.numeroAfiliado)}</span>
+                    </div>
                 </div>
                 <Separator className="my-2"/>
                 {paciente.dni && (
@@ -500,13 +546,13 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle className="flex items-center gap-2"><ClipboardList className="h-5 w-5" />Cuadro Clínico</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                  <div><h4 className="text-sm font-bold mb-1">Síntomas / Enfermedad Actual</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(historia.sintomasPrincipales)}</p></div>
+                  <div><h4 className="text-sm font-bold mb-1">Síntomas / Enfermedad Actual</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(sanitizeText(historia.sintomasPrincipales, paciente))}</p></div>
                   <Separator />
                   {historia.antecedentes && (
                     <>
                       <div>
                         <h4 className="text-sm font-bold mb-1 flex items-center gap-2"><History className="w-3 h-3" /> Antecedentes Personales</h4>
-                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{historia.antecedentes}</p>
+                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(historia.antecedentes, paciente)}</p>
                       </div>
                       <Separator />
                     </>
@@ -515,13 +561,13 @@ function PaginaDetalleHistoria() {
                     <>
                       <div>
                         <h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Users className="w-3 h-3" /> Antecedentes Familiares</h4>
-                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{datosBackendOriginales.borrador.secciones_texto.antecedentes_familiares}</p>
+                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(datosBackendOriginales.borrador.secciones_texto.antecedentes_familiares, paciente)}</p>
                       </div>
                       <Separator />
                     </>
                   )}
-                  {historia.agrupacionSindromica && (<><div><h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Activity className="w-3 h-3" /> Agrupación Sindrómica</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{historia.agrupacionSindromica}</p></div><Separator /></>)}
-                  <div><h4 className="text-sm font-bold mb-1">Examen Físico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(historia.examenFisico)}</p></div>
+                  {historia.agrupacionSindromica && (<><div><h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Activity className="w-3 h-3" /> Agrupación Sindrómica</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(historia.agrupacionSindromica, paciente)}</p></div><Separator /></>)}
+                  <div><h4 className="text-sm font-bold mb-1">Examen Físico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(sanitizeText(historia.examenFisico, paciente))}</p></div>
               </CardContent>
             </Card>
 
@@ -578,7 +624,7 @@ function PaginaDetalleHistoria() {
                             </TableRow>))}</TableBody></Table></div>)}
                 </div>
                 <Separator />
-                <div><h4 className="text-sm font-bold mb-1">Comentario Médico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap border-l-2 border-primary/20 pl-3 italic">{mostrarDato(historia.tratamiento)}</p></div>
+                <div><h4 className="text-sm font-bold mb-1">Comentario Médico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap border-l-2 border-primary/20 pl-3 italic">{mostrarDato(sanitizeText(historia.tratamiento, paciente))}</p></div>
               </CardContent>
             </Card>
           </div>

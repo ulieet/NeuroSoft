@@ -4,7 +4,8 @@ import shutil
 import uuid
 from typing import List, Dict, Any, Optional
 from fastapi.responses import FileResponse
-from app.services import nlp_service, patient_service, profile_service, storage_service
+from app.services import nlp_service, patient_service, storage_service
+from app.utils.validators import validate_and_normalize_date, validate_dni_value, validate_edss_value
 
 DATA_DIR = "./data/historias"
 UPLOAD_DIR = "./uploads"  
@@ -22,15 +23,45 @@ def _save_historia(historia: Dict[str, Any]):
 
 @router.post("/historias", summary="Crear nueva historia clínica manual")
 def crear_historia(historia: Dict[str, Any] = Body(...)):
+    if not isinstance(historia, dict) or not historia:
+        raise HTTPException(status_code=400, detail="El cuerpo de la historia clínica no puede estar vacío.")
+
+    borrador = historia.get("borrador") if isinstance(historia.get("borrador"), dict) else None
+    fecha_raw = (
+        (borrador.get("consulta") or {}).get("fecha")
+        if borrador and isinstance(borrador.get("consulta"), dict)
+        else historia.get("fecha")
+    )
+    if fecha_raw:
+        fecha_norm = validate_and_normalize_date(fecha_raw, "Fecha de Consulta", required=False, allow_future=False)
+        if borrador and isinstance(borrador.get("consulta"), dict):
+            borrador["consulta"]["fecha"] = fecha_norm
+        if "fecha" in historia:
+            historia["fecha"] = fecha_norm
+
+    edss_raw = (
+        (borrador.get("enfermedad") or {}).get("edss")
+        if borrador and isinstance(borrador.get("enfermedad"), dict)
+        else historia.get("escalaEDSS")
+    )
+    if edss_raw is not None and str(edss_raw).strip() != "":
+        edss_norm = validate_edss_value(edss_raw)
+        if borrador and isinstance(borrador.get("enfermedad"), dict):
+            borrador["enfermedad"]["edss"] = edss_norm
+        if "escalaEDSS" in historia:
+            historia["escalaEDSS"] = edss_norm
+
     if "id" not in historia or not historia["id"]:
         historia["id"] = str(uuid.uuid4())
     
     if "estado" not in historia:
-        historia["estado"] = "pendiente"
+        historia["estado"] = "pendiente_validacion"
         
     try:
         _save_historia(historia)
         return historia
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al guardar historia: {str(e)}")
 
@@ -88,17 +119,10 @@ def listar_historias(dni: Optional[str] = None, include_data: bool = False):
             presuntos_limpios = [
                 d.strip()
                 for d in diferenciales
-                if isinstance(d, str) and d.strip() and not d.strip().endswith(":")
+                if nlp_service.is_valid_diagnostic_term(d)
             ]
-            diagnostico_presunto = (
-                presuntos_limpios[0]
-                if presuntos_limpios
-                else (
-                    diferenciales[0].strip()
-                    if diferenciales and isinstance(diferenciales[0], str) and diferenciales[0].strip()
-                    else None
-                )
-            )
+            diagnostico_presunto = presuntos_limpios[0] if presuntos_limpios else None
+            diferenciales = presuntos_limpios
             forma_final = enf.get("forma") if enf.get("forma") else h.get("formaEvolutiva")
             fecha_final = consulta.get("fecha") if consulta.get("fecha") else h.get("fecha")
             edss_final = enf.get("edss") if enf.get("edss") is not None else h.get("escalaEDSS")
@@ -193,14 +217,29 @@ def obtener_borrador(id_historia: str):
         if estado_actual == "validada"
         else _compute_alertas_vigentes(data_ref, pac_maestro)
     )
+    def _limpiar_bloque_difs(bloque: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not isinstance(bloque, dict):
+            return bloque
+        enf_b = bloque.get("enfermedad")
+        if not isinstance(enf_b, dict) or not isinstance(enf_b.get("diagnosticos_diferenciales"), list):
+            return bloque
+        difs_limpios = [
+            d.strip()
+            for d in enf_b["diagnosticos_diferenciales"]
+            if nlp_service.is_valid_diagnostic_term(d)
+        ]
+        if difs_limpios == enf_b["diagnosticos_diferenciales"]:
+            return bloque
+        return {**bloque, "enfermedad": {**enf_b, "diagnosticos_diferenciales": difs_limpios}}
+
     return {
         "id": h["id"],
         "estado": estado_actual,
         "auto_validada": bool(h.get("auto_validada", False)),
         "alertas_validacion": alertas_val,
         "nivel_criticidad": h.get("nivel_criticidad", "medio"),
-        "borrador": h.get("borrador"),
-        "validada": h.get("validada")
+        "borrador": _limpiar_bloque_difs(h.get("borrador")),
+        "validada": _limpiar_bloque_difs(h.get("validada")),
     }
 
 @router.get("/historias/{id_historia}", summary="Obtener historia completa")
@@ -212,13 +251,52 @@ def obtener_historia_completa(id_historia: str):
 def validar_historia(id_historia: str, historia_validada: Dict[str, Any]):
     h = _load_historia(id_historia)
     borrador = h.get("borrador", {})
-    
-    # Registrar silenciosamente el feedback (diff entre borrador original y lo validado)
-    try:
-        medico_id = historia_validada.get("medico_id")
-        profile_service.record_validation_feedback(id_historia, borrador, historia_validada, medico_id)
-    except Exception as ex:
-        print(f"[WARN] Error al registrar feedback de validación: {ex}")
+
+    forzar_vinculacion = bool(historia_validada.pop("forzar_vinculacion_dni", False))
+    pac_val = historia_validada.get("paciente") if isinstance(historia_validada, dict) else None
+    if isinstance(pac_val, dict) and pac_val.get("dni") is not None and str(pac_val.get("dni")).strip() != "":
+        cid_val = validate_dni_value(pac_val.get("dni"), required=False) or ""
+    else:
+        cid_val = ""
+
+    enf_val = historia_validada.get("enfermedad") if isinstance(historia_validada, dict) else None
+    if isinstance(enf_val, dict):
+        if enf_val.get("edss") is not None and str(enf_val.get("edss")).strip() != "":
+            enf_val["edss"] = validate_edss_value(enf_val.get("edss"))
+        if enf_val.get("fecha_inicio"):
+            enf_val["fecha_inicio"] = validate_and_normalize_date(
+                enf_val.get("fecha_inicio"),
+                "Fecha Inicio Síntomas",
+                required=False,
+                allow_future=False,
+                allow_partial=True,
+            )
+
+    cons_val = historia_validada.get("consulta") if isinstance(historia_validada, dict) else None
+    if isinstance(cons_val, dict) and cons_val.get("fecha"):
+        cons_val["fecha"] = validate_and_normalize_date(
+            cons_val.get("fecha"),
+            "Fecha de Consulta",
+            required=False,
+            allow_future=False,
+        )
+
+    if cid_val:
+        pac_existente = patient_service.get_paciente_by_id(cid_val)
+        if pac_existente:
+            nombre_ex = pac_existente.get("nombre") or ""
+            nombre_in = (pac_val.get("nombre") or "") if isinstance(pac_val, dict) else ""
+            if not forzar_vinculacion and not patient_service.are_names_compatible(nombre_ex, nombre_in):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"El DNI {cid_val} ya pertenece a otro paciente ({nombre_ex or 'Sin nombre'}). "
+                        "Verificá el DNI o confirmá explícitamente la vinculación."
+                    ),
+                )
+            # Si se confirmó vinculación a un paciente existente con otro nombre, alinear nombre al maestro
+            if forzar_vinculacion and nombre_ex and isinstance(pac_val, dict):
+                pac_val["nombre"] = nombre_ex
 
     h["validada"] = historia_validada
     h["estado"] = historia_validada.get("estado", "validada")
@@ -229,8 +307,7 @@ def validar_historia(id_historia: str, historia_validada: Dict[str, Any]):
 
     # Si se completó un DNI (o género) al validar, actualizar maestro y vincular en bloque otras historias pendientes
     vinculadas_en_bloque = 0
-    pac_val = historia_validada.get("paciente") if isinstance(historia_validada, dict) else None
-    if isinstance(pac_val, dict) and storage_service.clean_dni(pac_val.get("dni")):
+    if isinstance(pac_val, dict) and cid_val:
         try:
             pac_maestro = patient_service.upsert_paciente_from_nlp(pac_val)
             cid_val = storage_service.clean_dni(pac_val.get("dni"))

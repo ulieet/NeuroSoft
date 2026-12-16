@@ -3,9 +3,18 @@ __pycache__/
 *.pyo
 *.pyd
 .vscode/
+.scannerwork/
 *.db
 backend/data/
 backend/uploads/
+backend/data_real_backup/
+backend/uploads_real_backup/
+backend/data_demo/
+backend/uploads_demo/
 Historias de prueba/
 data/*.txt
 .env
+AGENTS.md
+EXTRACTOR_GUIDELINES.md
+EXTRACTOR_GUIDELINES_LEGACY.md
+MEJORAS_FUTURAS.md

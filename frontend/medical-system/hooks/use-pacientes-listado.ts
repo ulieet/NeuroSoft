@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from "react"
 import { getPacientes, normalizarDni, PacienteBackend } from "@/lib/api-pacientes"
 import { listarHistorias } from "@/lib/api-historias"
 import { normalizarObraSocial } from "@/lib/obras-sociales"
+import { usePrivacy } from "@/components/privacy-provider"
 
 export interface FiltrosPaciente {
   obra_social: string
@@ -40,6 +41,7 @@ function coincideFiltroEdss(resumen: ResumenEdssPaciente, filtroEdss: string): b
 }
 
 export function usePacientesListado() {
+  const { privacyMode, formatNombre } = usePrivacy()
   const [pacientes, setPacientes] = useState<PacienteBackend[]>([])
   const [estaCargando, setEstaCargando] = useState(true)
   const [conteosHistorias, setConteosHistorias] = useState<Record<string, number>>({})
@@ -113,11 +115,11 @@ export function usePacientesListado() {
 
   const pacientesFiltrados = useMemo(() => {
     return pacientes.filter((p) => {
-      const nombrePaciente = p.nombre || "Paciente Desconocido"
-      const nombreLimpio = nombrePaciente.toLowerCase().replace(/,/g, '')
+      const nombreVisible = formatNombre(p.nombre, p.dni)
+      const nombreLimpio = nombreVisible.toLowerCase().replace(/,/g, '')
       const terminoLimpio = terminoBusqueda.toLowerCase()
-      const dniPaciente = p.dni || ""
-      const coincideBusqueda = nombreLimpio.includes(terminoLimpio) || dniPaciente.includes(terminoBusqueda)
+      const dniPaciente = privacyMode ? "" : (p.dni || "")
+      const coincideBusqueda = !terminoLimpio || nombreLimpio.includes(terminoLimpio) || dniPaciente.includes(terminoBusqueda)
       const osPaciente = normalizarObraSocial(p.obra_social) || "Particular"
       const coincideOS = filtros.obra_social === "todas" || osPaciente === filtros.obra_social
       const resumenEdss = edssPorPaciente[p.id] || EDSS_VACIO
@@ -139,13 +141,13 @@ export function usePacientesListado() {
         if (edssB === null) return -1
         return sortOrder === "edss_desc" ? edssB - edssA : edssA - edssB
       }
-      const nombreA = a.nombre || "Paciente Desconocido"
-      const nombreB = b.nombre || "Paciente Desconocido"
+      const nombreA = formatNombre(a.nombre, a.dni)
+      const nombreB = formatNombre(b.nombre, b.dni)
       return sortOrder === "asc" 
         ? nombreA.localeCompare(nombreB) 
         : nombreB.localeCompare(nombreA)
     })
-  }, [pacientes, edssPorPaciente, terminoBusqueda, filtros, sortOrder])
+  }, [pacientes, edssPorPaciente, terminoBusqueda, filtros, sortOrder, privacyMode, formatNombre])
 
   const obrasSocialesDisponibles = useMemo(() => {
     const unicas = new Set<string>()

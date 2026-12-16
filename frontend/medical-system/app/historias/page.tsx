@@ -46,6 +46,7 @@ import {
 import { FiltrosAvanzados, type FiltrosHistoria } from "./components/filtros-avanzados"
 import { useAppDialog } from "@/components/app-dialog-provider"
 import { useToast } from "@/components/ui/use-toast"
+import { usePrivacy } from "@/components/privacy-provider"
 
 interface HistoriaLocal extends Omit<HistoriaResumen, "paciente"> {
   paciente: {
@@ -187,6 +188,7 @@ export default function PaginaHistorias() {
   const router = useRouter();
   const dialog = useAppDialog();
   const { toast } = useToast();
+  const { privacyMode, formatNombre, formatDni, blurClass } = usePrivacy();
   const [mounted, setMounted] = useState(false);
   const [historias, setHistorias] = useState<HistoriaLocal[]>([]);
   const [estaCargando, setEstaCargando] = useState(true);
@@ -248,8 +250,8 @@ export default function PaginaHistorias() {
       resultados = resultados.filter((h) => {
         const diag = (obtenerDiagnosticoVisible(h).texto ?? "").toLowerCase();
         const id = (h.id ?? "").toLowerCase();
-        const paciente = (h.paciente?.nombre ?? "").toLowerCase();
-        const dni = (h.paciente?.dni ?? "").toLowerCase();
+        const paciente = formatNombre(h.paciente?.nombre, h.paciente?.dni).toLowerCase();
+        const dni = privacyMode ? "" : (h.paciente?.dni ?? "").toLowerCase();
         return (
           diag.includes(busq) ||
           id.includes(busq) ||
@@ -306,22 +308,22 @@ export default function PaginaHistorias() {
         if (aPend !== bPend) return aPend - bPend;
         const cmpFecha = compararFechas(a, b, true);
         if (cmpFecha !== 0) return cmpFecha;
-        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
-        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        const pacA = formatNombre(a.paciente?.nombre, a.paciente?.dni).toLowerCase();
+        const pacB = formatNombre(b.paciente?.nombre, b.paciente?.dni).toLowerCase();
         return pacA.localeCompare(pacB, "es");
       }
 
       if (sortOrder === "fecha_desc" || sortOrder === "fecha_asc") {
         const cmpFecha = compararFechas(a, b, sortOrder === "fecha_desc");
         if (cmpFecha !== 0) return cmpFecha;
-        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
-        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        const pacA = formatNombre(a.paciente?.nombre, a.paciente?.dni).toLowerCase();
+        const pacB = formatNombre(b.paciente?.nombre, b.paciente?.dni).toLowerCase();
         return pacA.localeCompare(pacB, "es");
       }
 
       if (sortOrder === "paciente_asc" || sortOrder === "paciente_desc") {
-        const pacA = (a.paciente?.nombre ?? "").toLowerCase();
-        const pacB = (b.paciente?.nombre ?? "").toLowerCase();
+        const pacA = formatNombre(a.paciente?.nombre, a.paciente?.dni).toLowerCase();
+        const pacB = formatNombre(b.paciente?.nombre, b.paciente?.dni).toLowerCase();
         const cmpPac = pacA.localeCompare(pacB, "es");
         if (cmpPac !== 0) return sortOrder === "paciente_asc" ? cmpPac : -cmpPac;
         return compararFechas(a, b, true);
@@ -337,7 +339,7 @@ export default function PaginaHistorias() {
     });
 
     return resultados;
-  }, [historias, filtros, sortOrder]);
+  }, [historias, filtros, sortOrder, privacyMode, formatNombre]);
 
   const totalPendientes = useMemo(
     () => historias.filter((h) => h.estado === "pendiente_validacion" || h.estado === "pendiente").length,
@@ -540,7 +542,7 @@ export default function PaginaHistorias() {
             <div className="relative flex-1 w-full">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input 
-                    placeholder="Buscar por paciente, DNI, diagnóstico..." 
+                    placeholder={privacyMode ? "Buscar por código de paciente, diagnóstico..." : "Buscar por paciente, DNI, diagnóstico..."} 
                     className="pl-9" 
                     value={filtros.texto || ""} 
                     onChange={(e) => handleFiltrosChange("texto", e.target.value)} 
@@ -660,10 +662,14 @@ export default function PaginaHistorias() {
                       return (
                       <TableRow key={h.id} className="cursor-pointer hover:bg-muted/50 transition-colors" onClick={() => router.push(`/historias/detalle?id=${h.id}`)}>
                         <TableCell className="truncate max-w-[250px]">
-                          <div className="font-medium truncate" title={h.paciente?.nombre || ""}>
-                            {h.paciente?.nombre || "Desconocido"}
+                          <div className="font-medium truncate" title={formatNombre(h.paciente?.nombre, h.paciente?.dni)}>
+                            {formatNombre(h.paciente?.nombre, h.paciente?.dni)}
                           </div>
-                          {h.paciente?.dni && <div className="text-xs text-muted-foreground">DNI: {h.paciente.dni}</div>}
+                          {h.paciente?.dni && (
+                            <div className="text-xs text-muted-foreground">
+                              DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(h.paciente.dni)}</span>
+                            </div>
+                          )}
                         </TableCell>
                         
                         <TableCell className="truncate text-xs">

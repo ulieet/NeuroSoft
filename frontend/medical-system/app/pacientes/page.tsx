@@ -12,6 +12,7 @@ import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
 import { normalizarObraSocial } from "@/lib/obras-sociales"
+import { usePrivacy } from "@/components/privacy-provider"
 
 export default function PaginaPacientesSuspense() {
   return (
@@ -30,6 +31,7 @@ export default function PaginaPacientesSuspense() {
 
 function PaginaPacientes() {
   const router = useRouter()
+  const { privacyMode, formatNombre, formatDni, blurClass } = usePrivacy()
   
   const {
     pacientesFiltrados,
@@ -139,7 +141,7 @@ function PaginaPacientes() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Apellido y Nombre</TableHead>
+                    <TableHead>{privacyMode ? "Código de Paciente" : "Apellido y Nombre"}</TableHead>
                     <TableHead>DNI</TableHead>
                     <TableHead>Género</TableHead>
                     <TableHead>Obra Social</TableHead>
@@ -164,11 +166,13 @@ function PaginaPacientes() {
                         onClick={() => router.push(`/pacientes/detalle?id=${p.id}`)}
                       >
                         <TableCell className="font-medium">
-                           {(p.nombre || "Paciente Desconocido").replace(/,/g, '')}
+                           {privacyMode
+                             ? formatNombre(p.nombre, p.dni)
+                             : (p.nombre || "Paciente Desconocido").replace(/,/g, '')}
                         </TableCell>
                         
                         <TableCell className="font-mono text-xs text-muted-foreground">
-                          {p.dni}
+                          <span className={privacyMode ? blurClass : ""}>{formatDni(p.dni)}</span>
                         </TableCell>
 
                         <TableCell>

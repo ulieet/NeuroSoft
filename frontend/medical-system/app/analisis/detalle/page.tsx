@@ -15,6 +15,7 @@ import {
 
 import { getPaciente, getHistoriasDePaciente, PacienteBackend } from "@/lib/api-pacientes"
 import { BASE_URL } from "@/lib/api-historias"
+import { usePrivacy } from "@/components/privacy-provider"
 
 const DMT_KEYWORDS = [
   "interfer", "rebif", "betaferon", "betafe", "avonex", "inmunomas", "blastofer", "plegridy", "extavia",
@@ -149,6 +150,7 @@ function diffMeses(fecha1: Date, fecha2: Date) {
 function DetalleAnalisisContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { privacyMode, formatNombre, formatDni, blurClass } = usePrivacy();
   const pacienteId = searchParams.get("id");
 
   const [paciente, setPaciente] = useState<PacienteBackend | null>(null);
@@ -420,9 +422,11 @@ function DetalleAnalisisContent() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b pb-6">
         <div>
-          <h1 className="text-3xl font-bold text-[#003e66]">{paciente.nombre}</h1>
+          <h1 className="text-3xl font-bold text-[#003e66]">{formatNombre(paciente.nombre, paciente.dni)}</h1>
           <div className="flex flex-wrap items-center gap-2 mt-2">
-            <span className="text-muted-foreground font-mono text-sm">DNI: {paciente.dni}</span>
+            <span className="text-muted-foreground font-mono text-sm">
+              DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span>
+            </span>
             {analisis.neda3Estado === "cumplido" && (
               <Badge className="bg-green-100 text-green-800 border-green-200 hover:bg-green-100">
                 <ShieldCheck className="w-3.5 h-3.5 mr-1" /> NEDA-3 Cumplido

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
 import { normalizarObraSocial } from "@/lib/obras-sociales"
+import { usePrivacy } from "@/components/privacy-provider"
 
 interface PacienteListadoSelectorProps {
     onSelectPaciente: (pacienteId: string) => void; 
@@ -27,6 +28,7 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
     selectedPacienteId,
     mostrarFiltroEdss = false
 }) => {
+    const { privacyMode, formatNombre, formatDni, blurClass } = usePrivacy()
     const {
         pacientesFiltrados,
         estaCargando,
@@ -78,7 +80,7 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                         <Table>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>Nombre y Apellido (DNI)</TableHead>
+                                    <TableHead>{privacyMode ? "Código de Paciente" : "Nombre y Apellido (DNI)"}</TableHead>
                                     <TableHead>Obra Social</TableHead>
                                     {mostrarFiltroEdss && <TableHead className="text-center">Último EDSS</TableHead>}
                                     <TableHead className="text-right">Historias</TableHead> 
@@ -108,11 +110,12 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                                         >
                                             <TableCell>
                                                 <div className="font-medium">
-                                                    {/* LIMPIEZA DE NOMBRE: Quitamos la coma aquí */}
-                                                    {paciente.nombre.replace(/,/g, '')}
+                                                    {privacyMode
+                                                        ? formatNombre(paciente.nombre, paciente.dni)
+                                                        : paciente.nombre.replace(/,/g, '')}
                                                 </div>
                                                 <div className="text-sm text-muted-foreground font-mono">
-                                                    DNI: {paciente.dni}
+                                                    DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span>
                                                 </div>
                                             </TableCell>
                                             <TableCell>

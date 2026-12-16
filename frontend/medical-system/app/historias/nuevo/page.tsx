@@ -13,6 +13,12 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ArrowLeft, Save, RefreshCw, Brain, Pill, FlaskConical, User, TrendingUp, ClipboardList } from "lucide-react"
 import { getPaciente } from "@/lib/api-pacientes"
 import { useToast } from "@/components/ui/use-toast"
+import { usePrivacy } from "@/components/privacy-provider"
+import {
+  getHoyIso,
+  validarCoherenciaFechasClinicas,
+  validarFechaIso,
+} from "@/lib/validaciones"
 // Importamos solo tipos, ya no usamos agregarHistoriaClinica local
 import {
   obtenerPacientePorId, 
@@ -53,6 +59,7 @@ const estadoInicialHistoria: Partial<HistoriaClinica> = {
 function PaginaNuevaHistoria() {
   const router = useRouter()
   const { toast } = useToast()
+  const { formatNombre, formatDni } = usePrivacy()
   const searchParams = useSearchParams()
   const pacienteIdParam = searchParams.get("pacienteId")
   const [pacienteSeleccionado, setPacienteSeleccionado] = useState<Paciente | null>(null) 
@@ -146,7 +153,6 @@ function PaginaNuevaHistoria() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setEstaGuardando(true)
 
     if (!formData.pacienteId || !pacienteSeleccionado) {
       toast({
@@ -154,9 +160,42 @@ function PaginaNuevaHistoria() {
         description: "No hay ningún paciente seleccionado.",
         variant: "destructive",
       })
-      setEstaGuardando(false)
       return
     }
+
+    const dxLimpio = (formData.diagnostico || "").trim()
+    if (!dxLimpio) {
+      toast({
+        title: "Diagnóstico requerido",
+        description: "Ingresá un diagnóstico principal válido.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    const errFecha = validarFechaIso(formData.fecha, "Fecha de Emisión", { obligatoria: true })
+    if (errFecha) {
+      toast({ title: "Fecha inválida", description: errFecha, variant: "destructive" })
+      return
+    }
+
+    const errInicio = validarFechaIso(formData.fechaInicioEnfermedad, "Fecha Inicio Síntomas", { obligatoria: false })
+    if (errInicio) {
+      toast({ title: "Fecha inválida", description: errInicio, variant: "destructive" })
+      return
+    }
+
+    const errCoherencia = validarCoherenciaFechasClinicas({
+      fechaNacimiento: pacienteSeleccionado.fechaNacimiento,
+      fechaInicio: formData.fechaInicioEnfermedad,
+      fechaConsulta: formData.fecha,
+    })
+    if (errCoherencia) {
+      toast({ title: "Inconsistencia de fechas", description: errCoherencia, variant: "destructive" })
+      return
+    }
+
+    setEstaGuardando(true)
 
     const listaMedicamentos: Medicamento[] = medicamentosInput
       .split(",")
@@ -164,21 +203,80 @@ function PaginaNuevaHistoria() {
       .filter(item => item !== "")
       .map(nombre => ({
         droga: nombre,
-        dosis: "",    
-        estado: "Activo" 
+        molecula: nombre,
+        dosis: "",
+        frecuencia: "",
+        estado: "Activo",
+        tolerancia: true,
       }))
 
-    // Construimos el objeto completo
-    // Agregamos 'paciente_snapshot' para que el backend (lista) pueda mostrar datos básicos
+    const nombreCompleto = pacienteSeleccionado.apellido
+      ? `${pacienteSeleccionado.apellido}, ${pacienteSeleccionado.nombre}`
+      : pacienteSeleccionado.nombre
+
+    const estadoNormalizado = formData.estado === "validada" ? "validada" : "pendiente_validacion"
+    const notasEstudios = (formData.estudiosComplementarios?.texto || "").trim()
+
+    const borradorEstructurado = {
+      estado: "Manual",
+      paciente: {
+        nombre: nombreCompleto,
+        dni: pacienteSeleccionado.dni,
+        fecha_nacimiento: pacienteSeleccionado.fechaNacimiento || null,
+        sexo: pacienteSeleccionado.sexo || null,
+        obra_social: pacienteSeleccionado.obraSocial || null,
+        nro_afiliado: pacienteSeleccionado.numeroAfiliado || null,
+      },
+      consulta: {
+        fecha: formData.fecha,
+        medico: (formData.medico || "").trim() || null,
+      },
+      enfermedad: {
+        diagnostico: dxLimpio,
+        codigo: (formData.codigoDiagnostico || "").trim() || null,
+        diagnosticos_diferenciales: [],
+        forma: (formData.formaEvolutiva || "").trim() || null,
+        fecha_inicio: formData.fechaInicioEnfermedad || null,
+        edss: formData.escalaEDSS ?? null,
+      },
+      complementarios: {
+        rmn: [],
+        puncion_lumbar: {
+          realizada: Boolean(formData.estudiosComplementarios?.puncionLumbar),
+          bandas: null,
+        },
+        potenciales_evocados: [],
+        laboratorios: [],
+        otros_estudios: [],
+      },
+      tratamientos: listaMedicamentos,
+      secciones_texto: {
+        sintomas_principales: (formData.sintomasPrincipales || "").trim(),
+        antecedentes: (formData.antecedentes || "").trim(),
+        antecedentes_familiares: "",
+        agrupacion_sindromica: (formData.agrupacionSindromica || "").trim(),
+        examen_fisico: (formData.examenFisico || "").trim(),
+        comentario: (formData.tratamiento || "").trim(),
+        estudios: notasEstudios,
+        evolucion: (formData.evolucion || "").trim(),
+      },
+    }
+
+    // Construimos el objeto completo compatible con report_service, analisis y vistas legacy
     const datosCompletos = {
       ...estadoInicialHistoria, 
       ...formData,
+      diagnostico: dxLimpio,
+      estado: estadoNormalizado,
+      nivel_criticidad: formData.nivelCriticidad || "medio",
       medicamentos: listaMedicamentos,
       paciente_snapshot: {
-         nombre: pacienteSeleccionado.nombre,
-         apellido: pacienteSeleccionado.apellido,
-         dni: pacienteSeleccionado.dni
-      }
+        nombre: nombreCompleto,
+        apellido: pacienteSeleccionado.apellido,
+        dni: pacienteSeleccionado.dni,
+      },
+      borrador: borradorEstructurado,
+      validada: estadoNormalizado === "validada" ? borradorEstructurado : null,
     }
 
     try {
@@ -191,7 +289,8 @@ function PaginaNuevaHistoria() {
       });
 
       if (!res.ok) {
-         throw new Error("Error en la respuesta del servidor");
+        const errBody = await res.json().catch(() => ({}))
+        throw new Error(errBody?.detail || "Error en la respuesta del servidor");
       }
       
       const historiaGuardada = await res.json();
@@ -203,11 +302,11 @@ function PaginaNuevaHistoria() {
       // Redirigir usando el ID que nos devolvió el backend
       router.push(`/historias/detalle?id=${historiaGuardada.id}`)
 
-    } catch (error) {
+    } catch (error: any) {
       console.error(error)
       toast({
         title: "Error al guardar",
-        description: "No se pudo guardar la historia en el servidor.",
+        description: error?.message || "No se pudo guardar la historia en el servidor.",
         variant: "destructive",
       })
       setEstaGuardando(false)
@@ -265,7 +364,7 @@ function PaginaNuevaHistoria() {
                     <Label htmlFor="pacienteNombre">Paciente *</Label>
                     <Input 
                       id="pacienteNombre" 
-                      value={`${nombreMostrado} (DNI: ${pacienteSeleccionado.dni})`} 
+                      value={`${formatNombre(pacienteSeleccionado.nombre, pacienteSeleccionado.dni, pacienteSeleccionado.apellido)} (DNI: ${formatDni(pacienteSeleccionado.dni)})`} 
                       disabled 
                       className="font-medium"
                     />
@@ -273,7 +372,7 @@ function PaginaNuevaHistoria() {
 
                   <div className="space-y-2">
                     <Label htmlFor="fecha">Fecha de Emisión *</Label>
-                    <Input id="fecha" type="date" value={formData.fecha} onChange={handleChange} required />
+                    <Input id="fecha" type="date" min="1900-01-01" max={getHoyIso()} value={formData.fecha || ""} onChange={handleChange} required />
                   </div>
                 </CardContent>
               </Card>
@@ -343,7 +442,7 @@ function PaginaNuevaHistoria() {
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <Label htmlFor="fechaInicioEnfermedad">Fecha Inicio Síntomas</Label>
-                    <Input id="fechaInicioEnfermedad" type="date" value={formData.fechaInicioEnfermedad} onChange={handleChange} />
+                    <Input id="fechaInicioEnfermedad" type="date" min="1900-01-01" max={getHoyIso()} value={formData.fechaInicioEnfermedad || ""} onChange={handleChange} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="escalaEDSS">Grado Discapacidad (EDSS)</Label>

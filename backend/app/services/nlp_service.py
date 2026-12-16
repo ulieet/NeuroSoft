@@ -673,6 +673,29 @@ def _extract_tratamientos_bloque(text: str) -> List[Dict[str, Any]]:
         })
     return res_list
 
+_NON_DIAGNOSTIC_PLACEHOLDER_RE = re.compile(
+    r"^(?:(?:el|la|los|las|un|una)\s+)?"
+    r"(?:paciente|cuadro(?:\s+cl[ií]nico)?|caso(?:\s+cl[ií]nico)?|"
+    r"proceso(?:\s+cl[ií]nico|\s+en\s+estudio)?|patolog[ií]a|etiolog[ií]a|"
+    r"enfermedad|diagn[oó]stico(?:\s+presuntivo|\s+diferencial)?|"
+    r"s[ií]ndrome|s[ií]ntoma|trastorno|evaluaci[oó]n|estudio|"
+    r"pendiente|a\s+definir|sin\s+definir|en\s+estudio|en\s+evaluaci[oó]n|"
+    r"en\s+observaci[oó]n|desconocid[oa]|ningun[oa]|no\s+especificad[oa]|"
+    r"sin\s+diagn[oó]stico)$",
+    re.IGNORECASE,
+)
+
+
+def is_valid_diagnostic_term(term: Optional[str]) -> bool:
+    """Valida que un término diagnóstico/presuntivo represente una entidad clínica real y no un marcador genérico vacío."""
+    if not isinstance(term, str):
+        return False
+    cleaned = re.sub(r"\s+", " ", term).strip(" .,-?:;()")
+    if len(cleaned) < 2 or term.strip().endswith(":"):
+        return False
+    return not bool(_NON_DIAGNOSTIC_PLACEHOLDER_RE.match(cleaned))
+
+
 def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
     res = {"diagnostico": None, "codigo": None, "diagnosticos_diferenciales": []}
     
@@ -712,7 +735,7 @@ def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
                     flags=re.IGNORECASE,
                 ).strip(" .,-?")
                 clean_raw = re.sub(r"\b(?:proceso\s+en\s+estudio|en\s+estudio)\b[\s\?\.\-]*$", "", clean_raw, flags=re.IGNORECASE).strip(" .,-?:")
-                if len(clean_raw) > 2 and clean_raw.lower() not in ("proceso en estudio", "en estudio"):
+                if is_valid_diagnostic_term(clean_raw):
                     if es_en_estudio:
                         if clean_raw not in res["diagnosticos_diferenciales"]:
                             res["diagnosticos_diferenciales"].append(clean_raw)
@@ -737,7 +760,7 @@ def _extract_diagnostico_bloque(text: str) -> Dict[str, Any]:
                 continue
             clean_it = re.sub(r"^\s*-\s*", "", line).strip()
             clean_it = re.sub(r"[\?;\.\,\s\-]+$", "", clean_it).strip()
-            if len(clean_it) > 2:
+            if is_valid_diagnostic_term(clean_it):
                 difs.append(clean_it)
         for d in difs:
             if d not in res["diagnosticos_diferenciales"]:
@@ -1259,35 +1282,6 @@ def _process_with_ollama(text: str, file_path: str, tipo: str, modelo: str = "qw
         print(f"Advertencia: No se pudo realizar la extracción con Ollama ({e}). Cayendo en procesamiento por reglas...")
         return None
 
-from app.services import profile_service
-
-def _apply_active_profile_rules(text: str, medico_id: str):
-    """
-    Capa 1: Aplica las reglas y glosario aprobados en el perfil activo perfiles_medicos/{medico_id}.json.
-    Retorna: (texto_normalizado, reglas_aplicadas, version_perfil)
-    """
-    reglas_aplicadas = []
-    version_perfil = 1
-    
-    try:
-        perfil = profile_service.get_active_profile(medico_id)
-        version_perfil = perfil.get("version", 1)
-        glosario = perfil.get("glosario", {})
-        
-        for origen, destino in glosario.items():
-            pattern = re.compile(r'\b' + re.escape(origen) + r'\b', re.IGNORECASE)
-            if pattern.search(text):
-                text = pattern.sub(destino, text)
-                reglas_aplicadas.append({
-                    "origen": origen,
-                    "destino": destino,
-                    "tipo": "glosario"
-                })
-    except Exception as e:
-        print(f"[WARN] Fallo al aplicar perfil activo para {medico_id}: {e}")
-        
-    return text, reglas_aplicadas, version_perfil
-
 def process(
     file_path: str,
     medico_id: Optional[str] = None,
@@ -1300,20 +1294,10 @@ def process(
     text_clinico, cabecera_data = normalize_raw_document(raw_text)
     text = _clean_text(text_clinico)
     
-    target_medico_id = medico_id or profile_service.get_default_medico_id()
-    text, reglas_aplicadas, version_perfil = _apply_active_profile_rules(text, target_medico_id)
-    
-    meta_perfil = {
-        "medico_id": target_medico_id,
-        "version_perfil": version_perfil,
-        "reglas_aplicadas": reglas_aplicadas
-    }
-    
     # 1. Extracción con Ollama solo si se solicita explícitamente (predeterminado: False para alta velocidad)
     if use_ollama:
         borrador = _process_with_ollama(text, file_path, tipo)
         if borrador:
-            borrador["meta_perfil"] = meta_perfil
             pac = borrador.get("paciente")
             if isinstance(pac, dict) and pac.get("obra_social"):
                 pac["obra_social"] = normalize_obra_social(pac.get("obra_social"))
@@ -1392,7 +1376,6 @@ def process(
     borrador = {
         "estado": "Procesado",
         "fuente": fuente_meta,
-        "meta_perfil": meta_perfil,
         "paciente": {
             "nombre": paciente_nombre, 
             "dni": dni,
@@ -1472,9 +1455,9 @@ def evaluate_quality_alerts(data: Optional[Dict[str, Any]]) -> List[str]:
     dx = str(enf.get("diagnostico") or "").strip()
     difs = [
         d for d in (enf.get("diagnosticos_diferenciales") or [])
-        if isinstance(d, str) and d.strip() and not d.strip().endswith(":")
+        if is_valid_diagnostic_term(d)
     ]
-    if not dx and not difs:
+    if not is_valid_diagnostic_term(dx) and not difs:
         alertas.append("Falta diagnóstico")
 
     return alertas
