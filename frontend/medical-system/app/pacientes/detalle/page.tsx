@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation"
 import { MedicalLayout } from "@/components/medical-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { ArrowLeft, Edit, FileText, Plus, RefreshCw, Trash, User, Calendar } from "lucide-react"
+import { ArrowLeft, Edit, FileText, Plus, RefreshCw, Trash, User, Calendar, Lock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
@@ -30,16 +30,40 @@ import {
 } from "@/lib/api-pacientes"
 
 import { eliminarHistoriaRemota } from "@/lib/api-historias"
+import { useToast } from "@/components/ui/use-toast"
+import { usePrivacy } from "@/components/privacy-provider"
 
 const formatearFechaVista = (fechaStr?: string | null) => {
   if (!fechaStr) return "-";
   if (fechaStr.includes("-")) {
-    const partes = fechaStr.split("-");
+    const partes = fechaStr.split("T")[0].split("-");
     if (partes.length === 3 && partes[0].length === 4) {
       return `${partes[2]}/${partes[1]}/${partes[0]}`;
     }
   }
   return fechaStr;
+};
+
+const calcularEdad = (fechaStr?: string | null): number | null => {
+  if (!fechaStr) return null;
+  const limpia = fechaStr.trim().split("T")[0];
+  let y: number, m: number, d: number;
+  const iso = limpia.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const latam = limpia.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (iso) {
+    y = Number(iso[1]); m = Number(iso[2]); d = Number(iso[3]);
+  } else if (latam) {
+    d = Number(latam[1]); m = Number(latam[2]); y = Number(latam[3]);
+  } else {
+    return null;
+  }
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - y;
+  const diffMes = hoy.getMonth() + 1 - m;
+  if (diffMes < 0 || (diffMes === 0 && hoy.getDate() < d)) {
+    edad--;
+  }
+  return edad >= 0 && edad < 130 ? edad : null;
 };
 
 export default function PaginaDetallePacienteSuspense() {
@@ -59,6 +83,8 @@ export default function PaginaDetallePacienteSuspense() {
 function PaginaDetallePaciente() {
   const searchParams = useSearchParams()
   const router = useRouter()
+  const { toast } = useToast()
+  const { privacyMode, formatNombre, formatDni, formatFechaNacimiento, formatAfiliado, blurClass } = usePrivacy()
   const patientId = searchParams.get("id")
 
   const [paciente, setPaciente] = useState<PacienteBackend | null>(null)
@@ -105,13 +131,14 @@ function PaginaDetallePaciente() {
       }
       const exito = await eliminarPacienteRemoto(paciente.id)
       if (exito) {
+        toast({ title: "Paciente eliminado", description: "El paciente y sus historias fueron eliminados." })
         router.push("/pacientes") 
       } else {
-        alert("No se pudo eliminar el paciente del servidor.")
+        toast({ title: "Error al eliminar", description: "No se pudo eliminar el paciente del servidor.", variant: "destructive" })
       }
     } catch (error) {
       console.error(error)
-      alert("Ocurrió un error inesperado.")
+      toast({ title: "Error inesperado", description: "Ocurrió un error al eliminar el paciente.", variant: "destructive" })
     } finally {
       setIsDeleting(false)
     }
@@ -151,12 +178,14 @@ function PaginaDetallePaciente() {
     <MedicalLayout currentPage="pacientes">
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="sm" onClick={() => router.back()}>
+          <Button variant="ghost" size="sm" onClick={() => router.push("/pacientes")} title="Volver al listado de pacientes">
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div className="flex-1">
-            <h1 className="text-2xl font-bold">{paciente.nombre}</h1>
-            <p className="text-muted-foreground">DNI: {paciente.dni}</p>
+            <h1 className="text-2xl font-bold">{formatNombre(paciente.nombre, paciente.dni)}</h1>
+            <p className="text-muted-foreground">
+              DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span>
+            </p>
           </div>
         </div>
 
@@ -171,16 +200,44 @@ function PaginaDetallePaciente() {
               <CardContent>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <p className="text-sm font-medium text-muted-foreground">Nombre</p>
-                    <p>{paciente.nombre}</p>
+                    <p className="text-sm font-medium text-muted-foreground">
+                      {privacyMode ? "Identificador" : "Nombre"}
+                    </p>
+                    <p>{formatNombre(paciente.nombre, paciente.dni)}</p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">DNI</p>
-                    <p className="font-mono">{paciente.dni}</p>
+                    <p className={`font-mono ${privacyMode ? blurClass : ""}`}>{formatDni(paciente.dni)}</p>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Nacimiento</p>
-                    <p>{formatearFechaVista(paciente.fecha_nacimiento)}</p>
+                    <p>
+                      <span className={privacyMode ? blurClass : ""}>
+                        {formatFechaNacimiento(paciente.fecha_nacimiento, formatearFechaVista(paciente.fecha_nacimiento))}
+                      </span>
+                      {(() => {
+                        const edad = calcularEdad(paciente.fecha_nacimiento);
+                        return edad !== null ? (
+                          <span className="ml-1.5 text-muted-foreground">({edad} años)</span>
+                        ) : null;
+                      })()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-muted-foreground">Género</p>
+                    <div className="mt-0.5">
+                      {!paciente.sexo ? (
+                        <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-normal">
+                          Pendiente de definir
+                        </Badge>
+                      ) : paciente.sexo_origen === "presunto" ? (
+                        <Badge variant="outline" className="border-dashed border-slate-300 text-slate-700 bg-slate-50 font-normal">
+                          {paciente.sexo === "F" ? "Femenino" : "Masculino"} (presunto)
+                        </Badge>
+                      ) : (
+                        <p>{paciente.sexo === "F" ? "Femenino" : "Masculino"}</p>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-muted-foreground">Actualizado</p>
@@ -253,7 +310,7 @@ function PaginaDetallePaciente() {
                 <p className="text-sm font-medium text-muted-foreground">Obra Social</p>
                 <Badge variant="outline" className="mt-1">{paciente.obra_social || "N/A"}</Badge>
                 <p className="text-sm font-medium text-muted-foreground mt-4">Nro Afiliado</p>
-                <p className="font-mono">{paciente.nro_afiliado || "-"}</p>
+                <p className={`font-mono ${privacyMode ? blurClass : ""}`}>{formatAfiliado(paciente.nro_afiliado)}</p>
               </CardContent>
             </Card>
 
@@ -265,8 +322,30 @@ function PaginaDetallePaciente() {
                   onClick={() => router.push(`/historias/nuevo?pacienteId=${patientId}`)}>
           <Plus className="mr-2 h-4 w-4" /> Nueva Historia</Button>
                 
-                <Button variant="outline" className="w-full" onClick={() => router.push(`/pacientes/editar?id=${paciente.id}`)}>
-                  <Edit className="mr-2 h-4 w-4" /> Editar Datos
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    if (privacyMode) {
+                      toast({
+                        title: "Edición bloqueada en Modo Privacidad",
+                        description: "Desactivá el Modo Privacidad en la barra superior para editar los datos del paciente.",
+                      })
+                      return
+                    }
+                    router.push(`/pacientes/editar?id=${paciente.id}`)
+                  }}
+                  title={privacyMode ? "Bloqueado mientras el Modo Privacidad está activo" : "Editar datos del paciente"}
+                >
+                  {privacyMode ? (
+                    <>
+                      <Lock className="mr-2 h-4 w-4" /> Editar bloqueado
+                    </>
+                  ) : (
+                    <>
+                      <Edit className="mr-2 h-4 w-4" /> Editar Datos
+                    </>
+                  )}
                 </Button>
                 
                 <AlertDialog>

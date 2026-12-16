@@ -1,8 +1,20 @@
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
+.vscode/
+.scannerwork/
+*.db
 backend/data/
 backend/uploads/
-.vscode/
-*.db
-*.pyc
-__pycache__/
+backend/data_real_backup/
+backend/uploads_real_backup/
+backend/data_demo/
+backend/uploads_demo/
+Historias de prueba/
+data/*.txt
+.env
+AGENTS.md
+EXTRACTOR_GUIDELINES.md
+EXTRACTOR_GUIDELINES_LEGACY.md
+MEJORAS_FUTURAS.md

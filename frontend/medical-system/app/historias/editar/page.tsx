@@ -3,7 +3,7 @@
 import { useEffect, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { MedicalLayout } from "@/components/medical-layout"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -19,11 +19,15 @@ import {
   ClipboardList, 
   TrendingUp, 
   User,
+  Edit,
   Trash, 
   Plus,
   Activity,
   History,
-  Stethoscope
+  Stethoscope,
+  AlertTriangle,
+  Info,
+  Lock
 } from "lucide-react"
 
 import {
@@ -37,6 +41,33 @@ import {
 } from "@/lib/almacen-datos"
 
 import { BASE_URL } from "@/lib/api-historias"
+import { getPaciente, normalizarDni, type PacienteBackend } from "@/lib/api-pacientes"
+import { useAppDialog } from "@/components/app-dialog-provider"
+import { usePrivacy } from "@/components/privacy-provider"
+import {
+  getHoyIso,
+  normalizarFechaAInputDate,
+  validarCoherenciaFechasClinicas,
+  validarDni,
+  validarFechaIso,
+} from "@/lib/validaciones"
+
+function nombresSonCompatibles(nombreA?: string | null, nombreB?: string | null): boolean {
+  const tokenizar = (s?: string | null) =>
+    (s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && t !== "desconocido" && t !== "paciente")
+
+  const toksA = tokenizar(nombreA)
+  const toksB = tokenizar(nombreB)
+  if (toksA.length === 0 || toksB.length === 0) return true
+  const setB = new Set(toksB)
+  return toksA.some((t) => setB.has(t))
+}
 
 const generarOpcionesEDSS = () => {
   const opciones = []
@@ -52,8 +83,14 @@ function PaginaEditarHistoria() {
   const searchParams = useSearchParams()
   const historiaId = searchParams.get("id") 
   const { toast } = useToast()
+  const dialog = useAppDialog()
+  const { privacyMode, setPrivacyMode, formatNombre, formatDni, blurClass } = usePrivacy()
 
   const [paciente, setPaciente] = useState<Paciente | null>(null)
+  const [datosFuenteOriginales, setDatosFuenteOriginales] = useState<any>(null)
+  const [dniPersistido, setDniPersistido] = useState<string>("")
+  const [pacienteExistenteDni, setPacienteExistenteDni] = useState<PacienteBackend | null>(null)
+  const [verificandoDni, setVerificandoDni] = useState(false)
   const [estaCargando, setEstaCargando] = useState(true)
   const [estaGuardando, setEstaGuardando] = useState(false);
   const [formData, setFormData] = useState<Partial<HistoriaClinica>>({})
@@ -74,6 +111,7 @@ function PaginaEditarHistoria() {
           const data = await res.json()
           
           const fuenteDatos = data.validada || data.borrador || {}
+          setDatosFuenteOriginales(fuenteDatos)
           
           const pInfo = fuenteDatos.paciente || {}
           const enf = fuenteDatos.enfermedad || {}
@@ -86,32 +124,37 @@ function PaginaEditarHistoria() {
             apellido = partes[0].trim()
             nombre = partes[1].trim()
           } else if (nombre) {
-            apellido = nombre 
+            apellido = nombre
+            nombre = ""
           }
 
+          const pBorrador = data.borrador?.paciente || {}
+          const dniInicial = (pInfo.dni || pBorrador.dni || "").trim()
+          const dniInicialLimpio = dniInicial.replace(/\D/g, "")
+          setDniPersistido(dniInicialLimpio.length >= 6 ? dniInicialLimpio : "")
           setPaciente({
             id: historiaId,
             nombre,
             apellido,
-            dni: pInfo.dni || "",
-            fechaNacimiento: pInfo.fecha_nacimiento || "",
-            sexo: "", telefono: "", email: "", direccion: "", 
-            obraSocial: pInfo.obra_social || "", 
-            numeroAfiliado: pInfo.nro_afiliado || "", 
+            dni: dniInicial,
+            fechaNacimiento: pInfo.fecha_nacimiento || pBorrador.fecha_nacimiento || "",
+            sexo: pInfo.sexo || pBorrador.sexo || "", telefono: "", email: "", direccion: "", 
+            obraSocial: pInfo.obra_social || pBorrador.obra_social || "", 
+            numeroAfiliado: pInfo.nro_afiliado || pBorrador.nro_afiliado || "", 
             fechaRegistro: "", observaciones: ""
           })
 
           setFormData({
             id: data.id,
             pacienteId: historiaId,
-            fecha: (cons.fecha || "").split('T')[0], 
+            fecha: normalizarFechaAInputDate(cons.fecha), 
             
             diagnostico: enf.diagnostico || "",
             codigoDiagnostico: enf.codigo || "",
             formaEvolutiva: enf.forma || "",
             patologia: "Neurología", 
             
-            fechaInicioEnfermedad: (enf.fecha_inicio || "").split('T')[0],
+            fechaInicioEnfermedad: normalizarFechaAInputDate(enf.fecha_inicio),
             escalaEDSS: enf.edss,
             
            
@@ -158,6 +201,8 @@ function PaginaEditarHistoria() {
         });
 
         const pac = obtenerPacientePorId(hist.pacienteId)
+        const dniLocalLimpio = (pac?.dni || "").replace(/\D/g, "")
+        setDniPersistido(dniLocalLimpio.length >= 6 ? dniLocalLimpio : "")
         setPaciente(pac || null)
       }
       
@@ -166,6 +211,39 @@ function PaginaEditarHistoria() {
 
     cargarDatos()
   }, [historiaId])
+
+  // Verificación en vivo de existencia de DNI cuando la historia aún no tiene DNI persistido
+  useEffect(() => {
+    if (dniPersistido) {
+      setPacienteExistenteDni(null)
+      setVerificandoDni(false)
+      return
+    }
+    const dniLimpio = normalizarDni(paciente?.dni)
+    if (dniLimpio.length < 6) {
+      setPacienteExistenteDni(null)
+      setVerificandoDni(false)
+      return
+    }
+
+    let cancelado = false
+    setVerificandoDni(true)
+    const timer = setTimeout(async () => {
+      try {
+        const encontrado = await getPaciente(dniLimpio)
+        if (!cancelado) {
+          setPacienteExistenteDni(encontrado)
+        }
+      } finally {
+        if (!cancelado) setVerificandoDni(false)
+      }
+    }, 350)
+
+    return () => {
+      cancelado = true
+      clearTimeout(timer)
+    }
+  }, [paciente?.dni, dniPersistido])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { id, value } = e.target
@@ -211,44 +289,163 @@ function PaginaEditarHistoria() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!historiaId) return;
+
+    // 1. Validaciones de campos obligatorios, fechas y formato de DNI
+    const dxLimpio = (formData.diagnostico || "").trim()
+    if (!dxLimpio) {
+      toast({
+        title: "Diagnóstico requerido",
+        description: "Ingresá un diagnóstico principal válido (no puede estar vacío).",
+        variant: "destructive",
+      })
+      return
+    }
+
+    const errFecha = validarFechaIso(formData.fecha, "Fecha de Consulta", { obligatoria: true })
+    if (errFecha) {
+      toast({ title: "Fecha inválida", description: errFecha, variant: "destructive" })
+      return
+    }
+
+    const errInicio = validarFechaIso(formData.fechaInicioEnfermedad, "Fecha Inicio Síntomas", { obligatoria: false })
+    if (errInicio) {
+      toast({ title: "Fecha inválida", description: errInicio, variant: "destructive" })
+      return
+    }
+
+    const errCoherencia = validarCoherenciaFechasClinicas({
+      fechaNacimiento: paciente?.fechaNacimiento,
+      fechaInicio: formData.fechaInicioEnfermedad,
+      fechaConsulta: formData.fecha,
+    })
+    if (errCoherencia) {
+      toast({ title: "Inconsistencia de fechas", description: errCoherencia, variant: "destructive" })
+      return
+    }
+
+    if (!dniPersistido && (paciente?.dni || "").trim() !== "") {
+      const errDni = validarDni(paciente?.dni, false)
+      if (errDni) {
+        toast({ title: "DNI incompleto o inválido", description: errDni, variant: "destructive" })
+        return
+      }
+    }
+
+    const dniLimpio = normalizarDni(paciente?.dni)
+    const nombreHistoriaActual = paciente
+      ? (paciente.apellido && paciente.nombre
+          ? `${paciente.apellido}, ${paciente.nombre}`
+          : (paciente.apellido || paciente.nombre || ""))
+      : ""
+
+    let forzarVinculacionDni = false
+    let nombreFinalPayload = nombreHistoriaActual
+
+    // Comprobar si el DNI ingresado ya pertenece a un paciente existente en el servidor
+    if (!dniPersistido && dniLimpio.length >= 6) {
+      const existente = await getPaciente(dniLimpio)
+      if (existente) {
+        const nombreExistenteVisible = formatNombre(existente.nombre, existente.dni)
+        const nombreHistoriaVisible = formatNombre(paciente?.nombre, undefined, paciente?.apellido)
+        const dniVisible = formatDni(dniLimpio)
+        const compatible = nombresSonCompatibles(existente.nombre, nombreHistoriaActual)
+
+        if (!compatible) {
+          const confirmarConflicto = await dialog.confirm({
+            title: "Conflicto de DNI detectado",
+            description:
+              `El DNI ${dniVisible} ya pertenece a otro paciente registrado (${nombreExistenteVisible}), ` +
+              `mientras que esta historia figura a nombre de ${nombreHistoriaVisible}.\n\n` +
+              `Si hubo un error al escribir el DNI, cancelá y corregilo.\n` +
+              `¿Seguro que deseás vincular esta historia clínica a ${nombreExistenteVisible}?`,
+            confirmLabel: "Vincular igualmente",
+            cancelLabel: "Corregir DNI",
+            variant: "destructive",
+          })
+          if (!confirmarConflicto) return
+          forzarVinculacionDni = true
+          nombreFinalPayload = existente.nombre || nombreHistoriaActual
+        } else {
+          const confirmarVinculo = await dialog.confirm({
+            title: "Paciente existente encontrado",
+            description:
+              `Ya existe una ficha registrada con el DNI ${dniVisible} (${nombreExistenteVisible}).\n\n` +
+              `¿Deseás vincular esta historia clínica a esa ficha?`,
+            confirmLabel: "Vincular historia",
+            cancelLabel: "Cancelar",
+          })
+          if (!confirmarVinculo) return
+          forzarVinculacionDni = true
+          nombreFinalPayload = existente.nombre || nombreHistoriaActual
+        }
+      }
+    }
+
     setEstaGuardando(true)
 
+    // Preservar todos los bloques originales (RMN, BOC, laboratorios, evolución, diferenciales, estado de DMT)
+    const orig = datosFuenteOriginales && typeof datosFuenteOriginales === "object" ? datosFuenteOriginales : {}
+    const origPaciente = orig.paciente && typeof orig.paciente === "object" ? orig.paciente : {}
+    const origEnfermedad = orig.enfermedad && typeof orig.enfermedad === "object" ? orig.enfermedad : {}
+    const origConsulta = orig.consulta && typeof orig.consulta === "object" ? orig.consulta : {}
+    const origTexto = orig.secciones_texto && typeof orig.secciones_texto === "object" ? orig.secciones_texto : {}
+    const origCompl = orig.complementarios && typeof orig.complementarios === "object" ? orig.complementarios : {}
+    const origPl = origCompl.puncion_lumbar && typeof origCompl.puncion_lumbar === "object" ? origCompl.puncion_lumbar : {}
+
+    const medicamentosLimpios = (formData.medicamentos || [])
+      .filter((m) => (m.droga || m.molecula || "").trim() !== "")
+      .map((m) => ({
+        ...m,
+        droga: (m.droga || m.molecula || "").trim(),
+        molecula: (m.molecula || m.droga || "").trim(),
+        dosis: (m.dosis || "").trim(),
+        frecuencia: (m.frecuencia || "").trim(),
+        estado: m.estado || "Activo",
+      }))
+
     const payloadBackend = {
+      ...orig,
       estado: formData.estado, 
-      nivel_criticidad: formData.nivelCriticidad, 
+      nivel_criticidad: formData.nivelCriticidad,
+      forzar_vinculacion_dni: forzarVinculacionDni,
       
       paciente: {
-        nombre: paciente ? `${paciente.apellido}, ${paciente.nombre}` : "",
-        dni: paciente?.dni,
-        obra_social: paciente?.obraSocial,
-        nro_afiliado: paciente?.numeroAfiliado,
-        fecha_nacimiento: paciente?.fechaNacimiento
+        ...origPaciente,
+        nombre: nombreFinalPayload,
+        dni: dniLimpio || paciente?.dni || null,
+        sexo: paciente?.sexo || origPaciente.sexo || null,
+        obra_social: paciente?.obraSocial || origPaciente.obra_social || null,
+        nro_afiliado: paciente?.numeroAfiliado || origPaciente.nro_afiliado || null,
+        fecha_nacimiento: paciente?.fechaNacimiento || origPaciente.fecha_nacimiento || null,
       },
       enfermedad: {
-        diagnostico: formData.diagnostico,
-        codigo: formData.codigoDiagnostico,
-        forma: formData.formaEvolutiva,
-        fecha_inicio: formData.fechaInicioEnfermedad,
-        edss: formData.escalaEDSS
+        ...origEnfermedad,
+        diagnostico: dxLimpio,
+        codigo: (formData.codigoDiagnostico || "").trim() || null,
+        forma: (formData.formaEvolutiva || "").trim() || null,
+        fecha_inicio: formData.fechaInicioEnfermedad || null,
+        edss: formData.escalaEDSS ?? null,
       },
       consulta: {
-        fecha: formData.fecha
+        ...origConsulta,
+        fecha: formData.fecha,
       },
       secciones_texto: {
-        sintomas_principales: formData.sintomasPrincipales,
-        antecedentes: formData.antecedentes,
-        agrupacion_sindromica: formData.agrupacionSindromica,
-        examen_fisico: formData.examenFisico,
-        comentario: formData.tratamiento 
+        ...origTexto,
+        sintomas_principales: formData.sintomasPrincipales || "",
+        antecedentes: formData.antecedentes || "",
+        agrupacion_sindromica: formData.agrupacionSindromica || "",
+        examen_fisico: formData.examenFisico || "",
+        comentario: formData.tratamiento || "",
       },
-      tratamientos: formData.medicamentos?.map(m => ({
-        droga: m.droga,
-        dosis: m.dosis,
-        frecuencia: m.frecuencia
-      })),
+      tratamientos: medicamentosLimpios,
       complementarios: {
-        puncion_lumbar: { realizada: formData.estudiosComplementarios?.puncionLumbar }
-      }
+        ...origCompl,
+        puncion_lumbar: {
+          ...origPl,
+          realizada: Boolean(formData.estudiosComplementarios?.puncionLumbar ?? origPl.realizada),
+        },
+      },
     };
 
     try {
@@ -259,7 +456,17 @@ function PaginaEditarHistoria() {
       });
 
       if (!res.ok) {
-        throw new Error("Error al guardar en el servidor");
+        const errBody = await res.json().catch(() => ({}))
+        if (res.status === 409) {
+          toast({
+            title: "Conflicto de DNI",
+            description: errBody?.detail || "El DNI ingresado ya pertenece a otro paciente.",
+            variant: "destructive",
+          })
+          setEstaGuardando(false)
+          return
+        }
+        throw new Error(errBody?.detail || "Error al guardar en el servidor")
       }
 
       const historiasLocales = obtenerHistoriasClinicas();
@@ -302,6 +509,42 @@ function PaginaEditarHistoria() {
   }
 
 
+  if (privacyMode) {
+    return (
+      <MedicalLayout currentPage="historias">
+        <div className="flex flex-col items-center justify-center min-h-[420px]">
+          <Card className="max-w-md w-full border-emerald-200 shadow-sm">
+            <CardHeader className="text-center space-y-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <Lock className="h-6 w-6" />
+              </div>
+              <CardTitle>Edición bloqueada en Modo Privacidad</CardTitle>
+              <CardDescription>
+                La edición de historias clínicas está deshabilitada mientras el Modo Privacidad está activo para no exponer textos ni datos personales sin anonimizar.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => router.push(historiaId ? `/historias/detalle?id=${historiaId}` : "/historias")}
+              >
+                <ArrowLeft className="mr-2 h-4 w-4" /> Volver a la historia
+              </Button>
+              <Button
+                type="button"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white"
+                onClick={() => setPrivacyMode(false)}
+              >
+                Desactivar Modo Privacidad
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </MedicalLayout>
+    )
+  }
+
   if (estaCargando) {
     return (
       <MedicalLayout currentPage="historias">
@@ -341,7 +584,9 @@ function PaginaEditarHistoria() {
             </Button>
             <div>
               <h1 className="text-2xl font-bold">Editar Historia Clínica</h1>
-              <p className="text-muted-foreground">Paciente: {paciente.apellido}, {paciente.nombre}</p>
+              <p className="text-muted-foreground">
+                Paciente: {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
+              </p>
             </div>
           </div>
 
@@ -350,13 +595,85 @@ function PaginaEditarHistoria() {
             <div className="lg:col-span-2 space-y-6">
               
               <Card>
-                <CardHeader>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
                   <CardTitle className="flex items-center gap-2"><User className="h-5 w-5" />Datos Generales</CardTitle>
+                  {dniPersistido ? (
+                    <Button variant="outline" size="sm" type="button" asChild>
+                      <a href={`/pacientes/editar?id=${encodeURIComponent(dniPersistido)}`}>
+                        <Edit className="mr-2 h-4 w-4" /> Editar datos del paciente
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button variant="outline" size="sm" type="button" asChild>
+                      <a href="/pacientes/nuevo">
+                        <Plus className="mr-2 h-4 w-4" /> Crear ficha de paciente
+                      </a>
+                    </Button>
+                  )}
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
-                    <Label htmlFor="fecha">Fecha de Emisión *</Label>
-                    <Input id="fecha" type="date" value={formData.fecha} onChange={handleChange} required />
+                    <Label htmlFor="fecha">Fecha de Consulta / Emisión *</Label>
+                    <Input id="fecha" type="date" min="1900-01-01" max={getHoyIso()} value={formData.fecha || ""} onChange={handleChange} required />
+                  </div>
+                  <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                    <p className="font-medium text-foreground">
+                      {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
+                    </p>
+                    {dniPersistido ? (
+                      <p className="text-xs text-muted-foreground font-mono">
+                        DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span> {paciente.obraSocial ? `· ${paciente.obraSocial}` : ""}
+                      </p>
+                    ) : (
+                      <div className="pt-1 space-y-1.5">
+                        <Label htmlFor="pac_dni_link" className="text-xs text-amber-800">
+                          Sin DNI asignado (ingresalo y guardá los cambios para vincular la ficha)
+                        </Label>
+                        <Input
+                          id="pac_dni_link"
+                          inputMode="numeric"
+                          maxLength={10}
+                          className="h-8 bg-white font-mono text-xs"
+                          value={paciente.dni || ""}
+                          onChange={(e) => {
+                            const soloDigitos = e.target.value.replace(/[^\d.]/g, "")
+                            setPaciente((prev) => (prev ? { ...prev, dni: soloDigitos } : prev))
+                          }}
+                          placeholder="Ej: 30123456"
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Al pulsar <strong>Guardar Cambios</strong> se crea o vincula automáticamente el paciente con este DNI.
+                        </p>
+                        {verificandoDni && (
+                          <p className="text-[11px] text-slate-500 italic">Comprobando DNI...</p>
+                        )}
+                        {!verificandoDni && pacienteExistenteDni && (() => {
+                          const nombreActual = paciente.apellido && paciente.nombre
+                            ? `${paciente.apellido}, ${paciente.nombre}`
+                            : (paciente.apellido || paciente.nombre || "")
+                          const compatible = nombresSonCompatibles(pacienteExistenteDni.nombre, nombreActual)
+                          const nombreExVisible = formatNombre(pacienteExistenteDni.nombre, pacienteExistenteDni.dni)
+                          if (!compatible) {
+                            return (
+                              <div className="flex items-start gap-1.5 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-800">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                                <span>
+                                  <strong>DNI ya registrado:</strong> pertenece a <strong>{nombreExVisible}</strong>. Verificá que no haya un error de tipeo.
+                                </span>
+                              </div>
+                            )
+                          }
+                          return (
+                            <div className="flex items-start gap-1.5 rounded border border-blue-200 bg-blue-50 p-2 text-xs text-blue-800">
+                              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                              <span>
+                                Coincide con la ficha existente de <strong>{nombreExVisible}</strong>. Al guardar se vinculará esta historia.
+                              </span>
+                            </div>
+                          )
+                        })()}
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -416,7 +733,7 @@ function PaginaEditarHistoria() {
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <Label htmlFor="fechaInicioEnfermedad">Fecha Inicio Síntomas</Label>
-                    <Input id="fechaInicioEnfermedad" type="date" value={formData.fechaInicioEnfermedad || ""} onChange={handleChange} />
+                    <Input id="fechaInicioEnfermedad" type="date" min="1900-01-01" max={getHoyIso()} value={formData.fechaInicioEnfermedad || ""} onChange={handleChange} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="escalaEDSS">Grado Discapacidad (EDSS)</Label>
@@ -477,18 +794,6 @@ function PaginaEditarHistoria() {
                       <SelectContent>
                         <SelectItem value="pendiente_validacion">Pendiente</SelectItem>
                         <SelectItem value="validada">Validada</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="nivelCriticidad">Nivel de Criticidad</Label>
-                    <Select value={formData.nivelCriticidad} onValueChange={(v) => handleSelectChange("nivelCriticidad", v)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="bajo">Bajo</SelectItem>
-                        <SelectItem value="medio">Medio</SelectItem>
-                        <SelectItem value="alto">Alto</SelectItem>
-                        <SelectItem value="critico">Crítico</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

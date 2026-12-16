@@ -8,16 +8,27 @@ import { cn } from "@/lib/utils"
 
 import { BarraBusquedaFiltros } from "@/app/pacientes/components/filtros"
 import { usePacientesListado } from "@/hooks/use-pacientes-listado"
+import { normalizarObraSocial } from "@/lib/obras-sociales"
+import { usePrivacy } from "@/components/privacy-provider"
 
 interface PacienteListadoSelectorProps {
     onSelectPaciente: (pacienteId: string) => void; 
     selectedPacienteId: string | null; 
+    mostrarFiltroEdss?: boolean;
+}
+
+function badgeClassEdss(edss: number) {
+    if (edss <= 2.5) return "bg-emerald-100 text-emerald-800 border-emerald-200";
+    if (edss <= 5.5) return "bg-amber-100 text-amber-800 border-amber-200";
+    return "bg-rose-100 text-rose-800 border-rose-200";
 }
 
 export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = ({ 
     onSelectPaciente, 
-    selectedPacienteId
+    selectedPacienteId,
+    mostrarFiltroEdss = false
 }) => {
+    const { privacyMode, formatNombre, formatDni, blurClass } = usePrivacy()
     const {
         pacientesFiltrados,
         estaCargando,
@@ -30,8 +41,11 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
         setSortOrder,
         limpiarFiltros,
         obtenerConteoHistorias,
+        obtenerResumenEdss,
         hayFiltrosActivos
     } = usePacientesListado()
+
+    const totalColumnas = mostrarFiltroEdss ? 5 : 4
 
     return (
         <div className="space-y-6">
@@ -51,6 +65,7 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                 onLimpiarFiltros={limpiarFiltros}
                 sortOrder={sortOrder}
                 onSortOrderChange={setSortOrder}
+                mostrarFiltroEdss={mostrarFiltroEdss}
             />
 
             <Card>
@@ -65,22 +80,26 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                         <Table>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>Nombre y Apellido (DNI)</TableHead>
+                                    <TableHead>{privacyMode ? "Código de Paciente" : "Nombre y Apellido (DNI)"}</TableHead>
                                     <TableHead>Obra Social</TableHead>
+                                    {mostrarFiltroEdss && <TableHead className="text-center">Último EDSS</TableHead>}
                                     <TableHead className="text-right">Historias</TableHead> 
+                                    <TableHead className="text-right"></TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {estaCargando ? (
-                                    <TableRow><TableCell colSpan={4} className="text-center py-8">Cargando...</TableCell></TableRow>
+                                    <TableRow><TableCell colSpan={totalColumnas} className="text-center py-8">Cargando...</TableCell></TableRow>
                                 ) : pacientesFiltrados.length === 0 ? (
                                     <TableRow>
-                                        <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
+                                        <TableCell colSpan={totalColumnas} className="text-center text-muted-foreground py-8">
                                             {hayFiltrosActivos ? "No se encontraron pacientes con esos filtros" : "No hay pacientes registrados"}
                                         </TableCell>
                                     </TableRow>
                                 ) : (
-                                    pacientesFiltrados.map((paciente) => (
+                                    pacientesFiltrados.map((paciente) => {
+                                        const edssInfo = obtenerResumenEdss(paciente.id)
+                                        return (
                                         <TableRow 
                                             key={paciente.id}
                                             onClick={() => onSelectPaciente(paciente.id)}
@@ -91,17 +110,38 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                                         >
                                             <TableCell>
                                                 <div className="font-medium">
-                                                    {/* LIMPIEZA DE NOMBRE: Quitamos la coma aquí */}
-                                                    {paciente.nombre.replace(/,/g, '')}
+                                                    {privacyMode
+                                                        ? formatNombre(paciente.nombre, paciente.dni)
+                                                        : paciente.nombre.replace(/,/g, '')}
                                                 </div>
                                                 <div className="text-sm text-muted-foreground font-mono">
-                                                    DNI: {paciente.dni}
+                                                    DNI: <span className={privacyMode ? blurClass : ""}>{formatDni(paciente.dni)}</span>
                                                 </div>
                                             </TableCell>
                                             <TableCell>
                                                 {/* Usamos obra_social que es el campo real del backend */}
-                                                <Badge variant="outline">{paciente.obra_social || "S/D"}</Badge>
+                                                <Badge variant="outline" title={paciente.obra_social || "Particular"}>
+                                                    {normalizarObraSocial(paciente.obra_social) || "Particular"}
+                                                </Badge>
                                             </TableCell>
+                                            {mostrarFiltroEdss && (
+                                                <TableCell className="text-center">
+                                                    {edssInfo.ultimoEdss !== null ? (
+                                                        <div className="inline-flex items-center gap-1.5">
+                                                            <Badge variant="outline" className={badgeClassEdss(edssInfo.ultimoEdss)}>
+                                                                EDSS {edssInfo.ultimoEdss.toFixed(1)}
+                                                            </Badge>
+                                                            {edssInfo.tieneCambioEdss && (
+                                                                <Badge variant="secondary" className="text-[10px] px-1.5">
+                                                                    Cambio
+                                                                </Badge>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-xs text-muted-foreground italic">Sin EDSS</span>
+                                                    )}
+                                                </TableCell>
+                                            )}
                                             <TableCell className="text-right">
                                                 <Badge variant="secondary">
                                                     {obtenerConteoHistorias(paciente.id)} historias
@@ -113,7 +153,8 @@ export const PacienteListadoSelector: React.FC<PacienteListadoSelectorProps> = (
                                                 )}
                                             </TableCell>
                                         </TableRow>
-                                    ))
+                                        )
+                                    })
                                 )}
                             </TableBody>
                         </Table>

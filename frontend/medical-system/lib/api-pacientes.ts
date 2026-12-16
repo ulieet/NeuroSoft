@@ -6,6 +6,8 @@ export interface PacienteBackend {
   nombre: string;
   dni: string;
   fecha_nacimiento: string | null;
+  sexo?: "F" | "M" | null;
+  sexo_origen?: "confirmado" | "presunto" | null;
   obra_social: string | null;
   nro_afiliado: string | null;
   ultima_actualizacion?: string;
@@ -34,8 +36,9 @@ export async function getPacientes(): Promise<PacienteBackend[]> {
 }
 
 export async function getPaciente(id: string): Promise<PacienteBackend | null> {
+  if (!id || !id.trim()) return null;
   try {
-    const res = await fetch(`${API_URL}/pacientes/${id}`, { cache: "no-store" });
+    const res = await fetch(`${API_URL}/pacientes/${encodeURIComponent(id.trim())}`, { cache: "no-store" });
     if (!res.ok) return null;
     return await res.json();
   } catch (error) {
@@ -43,20 +46,24 @@ export async function getPaciente(id: string): Promise<PacienteBackend | null> {
   }
 }
 
+export function normalizarDni(dni?: string | null): string {
+  return (dni || "").replace(/\D/g, "");
+}
+
 export async function getHistoriasDePaciente(idPaciente: string): Promise<HistoriaBackend[]> {
   try {
-    const res = await fetch(`${API_URL}/historias`, { cache: "no-store" });
+    const idBuscado = normalizarDni(idPaciente);
+    if (!idBuscado) return [];
+
+    const res = await fetch(`${API_URL}/historias?dni=${encodeURIComponent(idBuscado)}`, { cache: "no-store" });
     if (!res.ok) return [];
     
     const data = await res.json();
     const todasLasHistorias = data.items || [];
 
-    const idBuscado = idPaciente.replace(/[\.\s]/g, "");
-
     return todasLasHistorias.filter((h: any) => {
-       const dniHistoria = h.paciente?.dni || "";
-       const dniNormalizado = dniHistoria.replace(/[\.\s]/g, "");
-       return dniNormalizado === idBuscado;
+       const dniHistoria = h.paciente?.dni ?? h.paciente?.id ?? "";
+       return normalizarDni(dniHistoria) === idBuscado;
     }).map((h: any) => ({
       id: h.id,
       fecha_consulta: h.fecha_consulta,
@@ -99,6 +106,19 @@ export async function updatePaciente(id: string, data: Partial<PacienteBackend>)
 }
 
 
+
+export async function fusionarPacientes(idOrigen: string, idDestino: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${API_URL}/pacientes/${encodeURIComponent(idOrigen)}/fusionar/${encodeURIComponent(idDestino)}`,
+      { method: "POST" }
+    );
+    return res.ok;
+  } catch (error) {
+    console.error("Error fusionando pacientes:", error);
+    return false;
+  }
+}
 
 export async function createPaciente(data: Partial<PacienteBackend>): Promise<PacienteBackend | null> {
   try {

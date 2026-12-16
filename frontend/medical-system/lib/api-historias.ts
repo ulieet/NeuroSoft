@@ -18,10 +18,15 @@ export type PacienteResumen = {
 export type HistoriaResumen = {
   id: string;
   estado: string;
+  auto_validada?: boolean;
+  alertas_validacion?: string[];
   paciente?: PacienteResumen;
   diagnostico?: string | null;
+  diagnostico_presunto?: string | null;
+  diagnosticos_diferenciales?: string[];
   forma?: string | null;
   fecha_consulta?: string | null;
+  edss?: number | string | null;
 };
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout = 2000) {
@@ -40,9 +45,9 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout 
   }
 }
 
-export async function listarHistorias(): Promise<HistoriaResumen[]> {
+export async function listarHistorias(timeout = 2000): Promise<HistoriaResumen[]> {
   try {
-    const res = await fetchWithTimeout(`${BASE_URL}/historias`, { cache: "no-store" }, 2000);
+    const res = await fetchWithTimeout(`${BASE_URL}/historias`, { cache: "no-store" }, timeout);
     
     if (!res.ok) throw new Error("Backend error");
     
@@ -73,6 +78,7 @@ export async function listarHistorias(): Promise<HistoriaResumen[]> {
           diagnostico: h.diagnostico,
           forma: h.formaEvolutiva ?? null,
           fecha_consulta: h.fecha,
+          edss: h.escalaEDSS ?? null,
         };
       });
     }
@@ -205,4 +211,14 @@ export async function validarHistoria(id: string, payload: any): Promise<void> {
       }
       throw e;
    }
+}
+
+export async function eliminarTodasLasHistoriasRemotas(): Promise<void> {
+  const res = await fetch(`${BASE_URL}/historias`, {
+    method: "DELETE",
+  });
+
+  if (!res.ok) {
+    throw new Error("Error al eliminar todas las historias del servidor");
+  }
 }

@@ -26,6 +26,7 @@ export default function AnalisisPage() {
             <PacienteListadoSelector
               onSelectPaciente={(id) => router.push(`/analisis/detalle?id=${id}`)}
               selectedPacienteId={null}
+              mostrarFiltroEdss
             />
           </CardContent>
         </Card>

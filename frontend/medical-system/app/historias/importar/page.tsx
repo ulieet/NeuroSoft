@@ -2,33 +2,30 @@
 
 import type React from "react"
 import { useState } from "react"
+import Link from "next/link"
 import { MedicalLayout } from "@/components/medical-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
-import { ArrowLeft, Upload, FileText, CheckCircle, AlertCircle, X, Loader2 } from "lucide-react"
-
-interface UploadedFile {
-  id: string
-  name: string
-  size: number
-  status: "pending" | "processing" | "completed" | "error"
-  progress: number
-  fileObject: File 
-  extractedData?: {
-    paciente: string
-    fecha: string
-    diagnostico: string
-    sintomas: string[]
-    tratamiento: string
-  }
-  error?: string
-}
+import { ArrowLeft, Upload, FileText, CheckCircle, AlertCircle, AlertTriangle, X, Loader2 } from "lucide-react"
+import { useAppDialog } from "@/components/app-dialog-provider"
+import { usePrivacy } from "@/components/privacy-provider"
+import { useImportJob, type UploadedFile } from "@/components/import-job-provider"
 
 export default function ImportarHistoriasPage() {
-  const [files, setFiles] = useState<UploadedFile[]>([])
-  const [isProcessing, setIsProcessing] = useState(false)
+  const dialog = useAppDialog()
+  const { privacyMode, formatNombre, formatNombreArchivo } = usePrivacy()
+  const {
+    files,
+    job,
+    isProcessing,
+    addFiles,
+    removeFile,
+    clearFinishedFiles,
+    startBatchImport,
+  } = useImportJob()
+
   const [dragActive, setDragActive] = useState(false)
 
   const handleDrag = (e: React.DragEvent) => {
@@ -46,104 +43,38 @@ export default function ImportarHistoriasPage() {
     e.stopPropagation()
     setDragActive(false)
     const droppedFiles = Array.from(e.dataTransfer.files)
-    handleFiles(droppedFiles)
+    addFiles(droppedFiles)
   }
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const selectedFiles = Array.from(e.target.files)
-      handleFiles(selectedFiles)
+      addFiles(selectedFiles)
+      e.target.value = ""
     }
-  }
-
-  const handleFiles = (fileList: File[]) => {
-    const newFiles: UploadedFile[] = fileList.map((file) => {
-      const name = file.name.toLowerCase();
-      const esValido = name.endsWith(".doc") || name.endsWith(".docx") || name.endsWith(".pdf");
-
-      return {
-        id: Math.random().toString(36).substr(2, 9),
-        name: file.name,
-        size: file.size,
-        status: esValido ? "pending" : "error",
-        progress: 0,
-        fileObject: file,
-        error: esValido ? undefined : "Error: Formato no permitido. Solo .doc, .docx o .pdf"
-      };
-    })
-
-    setFiles((prev) => [...prev, ...newFiles])
-  }
-
-  const removeFile = (id: string) => {
-    setFiles((prev) => prev.filter((file) => file.id !== id))
   }
 
   const processFiles = async () => {
-    setIsProcessing(true)
+    const pendingFiles = files.filter((f) => f.status === "pending")
+    if (pendingFiles.length === 0) return
 
-    for (const file of files) {
-      if (file.status === "pending") {
-        setFiles((prev) => prev.map((f) => (f.id === file.id ? { ...f, status: "processing", progress: 50 } : f)))
+    const total = pendingFiles.length
+    const hasZip = pendingFiles.some((f) => f.name.toLowerCase().endsWith(".zip"))
 
-        try {
-          const formData = new FormData()
-          formData.append("file", file.fileObject) 
+    const confirmText = hasZip
+      ? `Has seleccionado un archivo ZIP. El servidor lo descomprimirá y procesará todas las historias clínicas contenidas.\n\nPodés seguir navegando por la aplicación mientras se procesa en segundo plano.\n\n¿Deseas iniciar el procesamiento?`
+      : `Has seleccionado ${total} archivos para procesar.\n\nSe enviarán en lote al servidor y podrás seguir navegando por la aplicación mientras ves el progreso global en la barra lateral y superior.\n\n¿Deseas iniciar el procesamiento?`
 
-          const response = await fetch("http://127.0.0.1:8000/importaciones/historias", {
-            method: "POST",
-            body: formData,
-          })
-
-          if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}))
-            throw new Error(errorData.detail || "Error al procesar en el servidor")
-          }
-
-          const backendData = await response.json()
-          console.log("Respuesta Backend:", backendData)
-
-          const mappedData = {
-            paciente: backendData.borrador?.paciente?.nombre || "No detectado",
-            fecha: backendData.borrador?.consulta?.fecha || "No detectada",
-            diagnostico: backendData.borrador?.diagnostico || "No detectado",
-            sintomas: backendData.borrador?.sintomas || [], 
-            tratamiento: Array.isArray(backendData.borrador?.tratamientos) 
-              ? backendData.borrador.tratamientos.map((t: any) => `${t.molecula} ${t.dosis || ''}`).join(", ") 
-              : "No detectado"
-          }
-
-          setFiles((prev) =>
-            prev.map((f) =>
-              f.id === file.id
-                ? {
-                    ...f,
-                    status: "completed",
-                    progress: 100,
-                    extractedData: mappedData,
-                  }
-                : f,
-            ),
-          )
-        } catch (error: any) {
-          console.error("Error subiendo archivo:", error)
-          setFiles((prev) =>
-            prev.map((f) =>
-              f.id === file.id
-                ? {
-                    ...f,
-                    status: "error",
-                    progress: 0,
-                    error: error.message || "Error de conexión",
-                  }
-                : f,
-            ),
-          )
-        }
-      }
+    if (total > 1) {
+      const ok = await dialog.confirm({
+        title: hasZip ? "Procesar archivo ZIP" : `Procesar ${total} archivos`,
+        description: confirmText,
+        confirmLabel: "Iniciar procesamiento",
+      })
+      if (!ok) return
     }
 
-    setIsProcessing(false)
+    await startBatchImport()
   }
 
   const formatFileSize = (bytes: number) => {
@@ -167,10 +98,15 @@ export default function ImportarHistoriasPage() {
     }
   }
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case "completed":
-        return <Badge className="bg-green-100 text-green-800 border-green-200">Completado</Badge>
+  const getStatusBadge = (file: UploadedFile) => {
+    switch (file.status) {
+      case "completed": {
+        const alertas = file.extractedData?.alertas || []
+        if (alertas.length > 0 || file.extractedData?.estado === "pendiente_validacion") {
+          return <Badge className="bg-amber-100 text-amber-800 border-amber-200">Requiere revisión</Badge>
+        }
+        return <Badge className="bg-green-100 text-green-800 border-green-200">Auto-validada</Badge>
+      }
       case "processing":
         return <Badge className="bg-blue-100 text-blue-800 border-blue-200">Procesando</Badge>
       case "error":
@@ -180,19 +116,32 @@ export default function ImportarHistoriasPage() {
     }
   }
 
+  const completedFiles = files.filter((f) => f.status === "completed")
+  const errorFiles = files.filter((f) => f.status === "error")
+  const autoValidadasCount = completedFiles.filter(
+    (f) => (f.extractedData?.alertas?.length ?? 0) === 0 && f.extractedData?.estado !== "pendiente_validacion"
+  ).length
+  const requierenRevisionCount = completedFiles.length - autoValidadasCount
+  const resumenAlertas = completedFiles.reduce<Record<string, number>>((acc, f) => {
+    for (const a of f.extractedData?.alertas || []) {
+      acc[a] = (acc[a] || 0) + 1
+    }
+    return acc
+  }, {})
+
   return (
     <MedicalLayout currentPage="historias">
       <div className="space-y-6">
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="sm" asChild>
-            <a href="/historias">
+            <Link href="/historias">
               <ArrowLeft className="h-4 w-4" />
-            </a>
+            </Link>
           </Button>
           <div>
             <h1 className="text-2xl font-bold text-balance">Importar Historias Clínicas</h1>
             <p className="text-muted-foreground">
-              Carga archivos .doc/.docx para extraer automáticamente los datos médicos
+              Carga archivos .doc/.docx, .pdf o .zip para extraer automáticamente los datos médicos
             </p>
           </div>
         </div>
@@ -202,7 +151,7 @@ export default function ImportarHistoriasPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Seleccionar Archivos</CardTitle>
-                <CardDescription>Arrastra archivos .doc/.docx aquí o haz clic para seleccionar</CardDescription>
+                <CardDescription>Arrastra archivos .doc/.docx, .pdf o .zip aquí o haz clic para seleccionar</CardDescription>
               </CardHeader>
               <CardContent>
                 <div
@@ -218,43 +167,41 @@ export default function ImportarHistoriasPage() {
                   <div className="space-y-2">
                     <p className="text-lg font-medium">Arrastra archivos aquí</p>
                     <p className="text-sm text-muted-foreground">
-                      Formatos soportados: .doc, .docx (máximo 10MB por archivo)
+                      Formatos soportados: .doc, .docx, .pdf, .zip (máximo 10MB por archivo)
                     </p>
-                  <div className="pt-4 flex flex-col sm:flex-row gap-3 justify-center items-center">
-                    
-                    <Button asChild>
-                      <label htmlFor="file-upload" className="cursor-pointer">
-                        Seleccionar Archivos
-                      </label>
-                    </Button>
-                    <input
-                      id="file-upload"
-                      type="file"
-                      multiple
-                      accept=".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                      onChange={handleFileInput}
-                      className="hidden"
-                    />
+                    <div className="pt-4 flex flex-col sm:flex-row gap-3 justify-center items-center">
+                      <Button asChild>
+                        <label htmlFor="file-upload" className="cursor-pointer">
+                          Seleccionar Archivos
+                        </label>
+                      </Button>
+                      <input
+                        id="file-upload"
+                        type="file"
+                        multiple
+                        accept=".doc,.docx,.pdf,.zip,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,application/zip,application/x-zip-compressed"
+                        onChange={handleFileInput}
+                        className="hidden"
+                      />
 
-                    <span className="text-xs text-muted-foreground">- O -</span>
+                      <span className="text-xs text-muted-foreground">- O -</span>
 
-                    <Button asChild variant="secondary">
-                      <label htmlFor="folder-upload" className="cursor-pointer">
-                        Subir Carpeta Completa
-                      </label>
-                    </Button>
-                    <input
-                      id="folder-upload"
-                      type="file"
-                      // @ts-expect-error
-                      webkitdirectory=""
-                      directory=""
-                      multiple
-                      onChange={handleFileInput}
-                      className="hidden"
-                    />
-                    
-                  </div>
+                      <Button asChild variant="secondary">
+                        <label htmlFor="folder-upload" className="cursor-pointer">
+                          Subir Carpeta Completa
+                        </label>
+                      </Button>
+                      <input
+                        id="folder-upload"
+                        type="file"
+                        // @ts-expect-error webkitdirectory no está tipado en React
+                        webkitdirectory=""
+                        directory=""
+                        multiple
+                        onChange={handleFileInput}
+                        className="hidden"
+                      />
+                    </div>
                   </div>
                 </div>
               </CardContent>
@@ -262,68 +209,96 @@ export default function ImportarHistoriasPage() {
 
             {files.length > 0 && (
               <Card>
-                <CardHeader>
-                  <CardTitle>Archivos Cargados ({files.length})</CardTitle>
-                  <CardDescription>Lista de archivos listos para procesar</CardDescription>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+                  <div>
+                    <CardTitle>Archivos Cargados ({files.length})</CardTitle>
+                    <CardDescription>Lista de archivos listos para procesar</CardDescription>
+                  </div>
+                  {!isProcessing && (completedFiles.length > 0 || errorFiles.length > 0) && (
+                    <Button variant="ghost" size="sm" onClick={clearFinishedFiles}>
+                      Limpiar procesados
+                    </Button>
+                  )}
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-4">
-                    {files.map((file) => (
-                      <div key={file.id} className="border border-border rounded-lg p-4">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-3">
-                            {getStatusIcon(file.status)}
-                            <div>
-                              <p className="font-medium">{file.name}</p>
-                              <p className="text-sm text-muted-foreground">{formatFileSize(file.size)}</p>
+                    {files.map((file, idx) => {
+                      const displayName = formatNombreArchivo(file.name, idx)
+                      const errorMessage =
+                        privacyMode && file.error && file.name
+                          ? file.error.split(file.name).join(displayName)
+                          : file.error || "No se pudo procesar el archivo"
+                      return (
+                        <div key={file.id} className="border border-border rounded-lg p-4">
+                          <div className="flex items-center justify-between mb-3">
+                            <div className="flex items-center gap-3">
+                              {getStatusIcon(file.status)}
+                              <div>
+                                <p className="font-medium">{displayName}</p>
+                                <p className="text-sm text-muted-foreground">{formatFileSize(file.size)}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {getStatusBadge(file)}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => removeFile(file.id)}
+                                disabled={file.status === "processing"}
+                              >
+                                <X className="h-4 w-4" />
+                              </Button>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            {getStatusBadge(file.status)}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => removeFile(file.id)}
-                              disabled={file.status === "processing"}
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
-                          </div>
+
+                          {file.status === "processing" && (
+                            <div className="space-y-2">
+                              <div className="flex justify-between text-sm">
+                                <span>Procesando...</span>
+                                <span>{file.progress}%</span>
+                              </div>
+                              <Progress value={file.progress} className="h-2" />
+                            </div>
+                          )}
+
+                          {file.status === "completed" && file.extractedData && (
+                            <div className="mt-3 p-3 bg-muted rounded-lg space-y-2">
+                              <h4 className="font-medium">Datos Extraídos:</h4>
+                              <div className="grid grid-cols-1 gap-1 text-sm">
+                                <div>
+                                  <strong>Paciente:</strong> {formatNombre(file.extractedData.paciente)}
+                                </div>
+                                <div>
+                                  <strong>Fecha:</strong> {file.extractedData.fecha}
+                                </div>
+                                <div>
+                                  <strong>Diagnóstico:</strong> {file.extractedData.diagnostico}
+                                </div>
+                              </div>
+                              {file.extractedData.alertas && file.extractedData.alertas.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                  {file.extractedData.alertas.map((alerta) => (
+                                    <Badge
+                                      key={alerta}
+                                      variant="outline"
+                                      className="text-[11px] bg-amber-50 text-amber-800 border-amber-200"
+                                    >
+                                      {alerta}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {file.status === "error" && (
+                            <div className="mt-3 p-3 bg-destructive/10 border border-destructive/20 rounded-lg">
+                              <p className="text-sm text-destructive">Error: {errorMessage}</p>
+                            </div>
+                          )}
                         </div>
-
-                        {file.status === "processing" && (
-                          <div className="space-y-2">
-                            <div className="flex justify-between text-sm">
-                              <span>Procesando...</span>
-                              <span>{file.progress}%</span>
-                            </div>
-                            <Progress value={file.progress} className="h-2" />
-                          </div>
-                        )}
-
-                        {file.status === "completed" && file.extractedData && (
-                          <div className="mt-3 p-3 bg-muted rounded-lg">
-                            <h4 className="font-medium mb-2">Datos Extraídos:</h4>
-                            <div className="grid grid-cols-1 gap-2 text-sm">
-                              <div>
-                                <strong>Paciente:</strong> {file.extractedData.paciente}
-                              </div>
-                              <div>
-                                <strong>Fecha:</strong> {file.extractedData.fecha}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {file.status === "error" && (
-                          <div className="mt-3 p-3 bg-destructive/10 border border-destructive/20 rounded-lg">
-                            <p className="text-sm text-destructive">
-                              Error: {file.error || "No se pudo procesar el archivo"}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </CardContent>
               </Card>
@@ -331,6 +306,80 @@ export default function ImportarHistoriasPage() {
           </div>
 
           <div className="space-y-6">
+            {isProcessing && (
+              <Card className="border-blue-200 bg-blue-50/20 shadow-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-semibold flex items-center justify-between">
+                    <span>Progreso General</span>
+                    <Badge variant="secondary" className="font-mono">
+                      {job.processed} / {job.total}
+                    </Badge>
+                  </CardTitle>
+                  <CardDescription className="text-xs flex items-center justify-between">
+                    <span>{job.message || "Procesando lote en segundo plano..."}</span>
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <Progress value={job.progress} className="h-2" />
+                  <div className="text-[10px] text-muted-foreground flex justify-between">
+                    <span>Completado: {job.progress}%</span>
+                    <span>Podés navegar a otra sección</span>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {!isProcessing && (completedFiles.length > 0 || errorFiles.length > 0) && (
+              <Card className="border-slate-200 shadow-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">Resumen del Lote</CardTitle>
+                  <CardDescription className="text-xs">Resultado del triaje automático de calidad</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  <div className="flex items-center justify-between text-green-700">
+                    <span className="flex items-center gap-1.5">
+                      <CheckCircle className="h-4 w-4" /> Auto-validadas
+                    </span>
+                    <span className="font-bold">{autoValidadasCount}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-amber-700">
+                    <span className="flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4" /> Requieren revisión
+                    </span>
+                    <span className="font-bold">{requierenRevisionCount}</span>
+                  </div>
+                  {Object.keys(resumenAlertas).length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {Object.entries(resumenAlertas).map(([label, count]) => (
+                        <Badge
+                          key={label}
+                          variant="outline"
+                          className="text-[11px] bg-amber-50 text-amber-800 border-amber-200"
+                        >
+                          {count} {label}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  {errorFiles.length > 0 && (
+                    <div className="flex items-center justify-between text-destructive">
+                      <span className="flex items-center gap-1.5">
+                        <AlertCircle className="h-4 w-4" /> Omitidas / Error
+                      </span>
+                      <span className="font-bold">{errorFiles.length}</span>
+                    </div>
+                  )}
+                  {requierenRevisionCount > 0 && (
+                    <Button className="w-full mt-2 bg-amber-600 hover:bg-amber-700 text-white" size="sm" asChild>
+                      <Link href="/historias?estado=pendiente">
+                        Revisar solo las {requierenRevisionCount} incompletas
+                      </Link>
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             <Card className="sticky top-24">
               <CardHeader>
                 <CardTitle>Acciones</CardTitle>
@@ -354,7 +403,7 @@ export default function ImportarHistoriasPage() {
                   )}
                 </Button>
                 <Button variant="outline" className="w-full bg-transparent" asChild>
-                  <a href="/historias">Volver a Historias</a>
+                  <Link href="/historias">Volver a Historias</Link>
                 </Button>
               </CardContent>
             </Card>
@@ -368,7 +417,7 @@ export default function ImportarHistoriasPage() {
                   <div className="w-5 h-5 rounded-full bg-secondary text-secondary-foreground flex items-center justify-center text-xs font-bold mt-0.5">
                     1
                   </div>
-                  <p>Selecciona o arrastra archivos .doc/.docx con historias clínicas</p>
+                  <p>Selecciona o arrastra archivos .doc/.docx, .pdf o .zip con historias clínicas</p>
                 </div>
                 <div className="flex items-start gap-2">
                   <div className="w-5 h-5 rounded-full bg-secondary text-secondary-foreground flex items-center justify-center text-xs font-bold mt-0.5">

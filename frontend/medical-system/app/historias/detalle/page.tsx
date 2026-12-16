@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/components/ui/use-toast"
+import { useAppDialog } from "@/components/app-dialog-provider"
+import { usePrivacy } from "@/components/privacy-provider"
 import { 
   ArrowLeft, 
   Edit, 
@@ -28,7 +30,9 @@ import {
   Activity,
   Clock,
   ShieldCheck,
-  Download 
+  Download,
+  Users,
+  Lock
 } from "lucide-react"
 
 import {
@@ -52,11 +56,16 @@ import {
 } from "@/lib/almacen-datos"
 
 import { BASE_URL, eliminarHistoriaRemota } from "@/lib/api-historias"
-import { getPaciente as getPacienteAPI } from "@/lib/api-pacientes" // Importamos para buscar el perfil completo
+import {
+  getPaciente as getPacienteAPI,
+  getHistoriasDePaciente,
+  eliminarPacienteRemoto,
+  normalizarDni,
+} from "@/lib/api-pacientes" // Importamos para buscar el perfil completo
 
 // --- HELPERS DE FORMATO ---
 const formatearFechaVista = (fechaStr?: string | null) => {
-  if (!fechaStr || fechaStr.trim() === "") return "—";
+  if (!fechaStr || typeof fechaStr !== "string" || fechaStr.trim() === "") return "—";
   if (fechaStr.includes("-")) {
     const partes = fechaStr.split("T")[0].split("-");
     if (partes.length === 3) {
@@ -71,18 +80,31 @@ const mostrarDato = (dato: string | null | undefined) => {
   return dato && dato.trim() !== "" ? dato : "—";
 }
 
-function calcularAnios(fechaInicioStr?: string, fechaFinStr?: string): number | null {
-  if (!fechaInicioStr) return null;
-  const fechaInicio = new Date(fechaInicioStr);
-  if (isNaN(fechaInicio.getTime())) return null;
+function calcularEdadEntreFechas(fechaNacimientoStr?: string, fechaEventoStr?: string): number | null {
+  if (!fechaNacimientoStr || !fechaEventoStr) return null;
+  const nac = new Date(fechaNacimientoStr);
+  const evento = new Date(fechaEventoStr);
+  if (isNaN(nac.getTime()) || isNaN(evento.getTime())) return null;
 
-  const fechaFin = fechaFinStr ? new Date(fechaFinStr) : new Date(); 
-  let anios = fechaFin.getFullYear() - fechaInicio.getFullYear();
-  const mes = fechaFin.getMonth() - fechaInicio.getMonth();
-  if (mes < 0 || (mes === 0 && fechaFin.getDate() < fechaInicio.getDate())) {
+  let anios = evento.getFullYear() - nac.getFullYear();
+  const mes = evento.getMonth() - nac.getMonth();
+  if (mes < 0 || (mes === 0 && evento.getDate() < nac.getDate())) {
     anios--;
   }
-  return anios > 0 ? anios : 0;
+  return anios >= 0 ? anios : null;
+}
+
+function calcularAniosHastaHoy(fechaInicioStr?: string): number | null {
+  if (!fechaInicioStr) return null;
+  const inicio = new Date(fechaInicioStr);
+  if (isNaN(inicio.getTime())) return null;
+  const hoy = new Date();
+  let anios = hoy.getFullYear() - inicio.getFullYear();
+  const mes = hoy.getMonth() - inicio.getMonth();
+  if (mes < 0 || (mes === 0 && hoy.getDate() < inicio.getDate())) {
+    anios--;
+  }
+  return anios >= 0 ? anios : null;
 }
 
 const getEstadoBadge = (estado: string) => {
@@ -121,20 +143,48 @@ const renderizarRMN = (textoJson?: string) => {
     return (
       <div className="space-y-3">
         {datos.map((rmn: any, index: number) => (
-          <div key={index} className="border rounded-md p-3 text-sm bg-card shadow-sm">
-            <div className="flex items-center gap-2 mb-2 font-medium text-primary">
-              <Calendar className="h-4 w-4" />
-              <span>{formatearFechaVista(rmn.fecha)}</span>
+          <div key={index} className="border rounded-md p-3 text-sm bg-card shadow-sm space-y-2">
+            <div className="flex items-center justify-between border-b pb-1.5">
+              <span className="font-semibold text-primary">{rmn.tipo_estudio || "RMN"}</span>
+              {rmn.fecha && (
+                <div className="flex items-center gap-1 text-xs text-muted-foreground font-medium">
+                  <Calendar className="h-3.5 w-3.5" />
+                  <span>{formatearFechaVista(rmn.fecha)}</span>
+                </div>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-              <div><span className="block text-xs font-semibold text-foreground">Actividad:</span>{rmn.actividad === "Activa" ? <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">Activa</Badge> : rmn.actividad || "—"}</div>
-              <div><span className="block text-xs font-semibold text-foreground">Gadolinio (Gd):</span>{rmn.gd === "Positiva" ? <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">Positiva</Badge> : rmn.gd || "—"}</div>
+            {rmn.hallazgos && (
+              <p className="text-xs text-foreground/90 leading-relaxed italic">{rmn.hallazgos}</p>
+            )}
+            <div className="flex flex-wrap gap-2 text-muted-foreground pt-1">
+              {rmn.actividad && (
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Actividad:</span>
+                  {rmn.actividad === "Activa" ? (
+                    <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">Activa</Badge>
+                  ) : (
+                    <Badge variant="outline" className="h-5 px-1.5 text-[10px]">{rmn.actividad}</Badge>
+                  )}
+                </div>
+              )}
+              {rmn.gd && (
+                <div className="flex items-center gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Gd:</span>
+                  {rmn.gd === "Captante" || rmn.gd === "Positiva" ? (
+                    <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">Captante</Badge>
+                  ) : (
+                    <Badge variant="outline" className="h-5 px-1.5 text-[10px]">{rmn.gd}</Badge>
+                  )}
+                </div>
+              )}
             </div>
             {rmn.regiones && rmn.regiones.length > 0 && (
-              <div className="mt-2 pt-2 border-t border-dashed">
-                <span className="block text-xs font-semibold text-foreground mb-1">Regiones:</span>
+              <div className="pt-1.5 border-t border-dashed">
+                <span className="block text-[11px] font-semibold text-foreground mb-1">Regiones afectación:</span>
                 <div className="flex flex-wrap gap-1">
-                  {rmn.regiones.map((reg: string, i: number) => (<Badge key={i} variant="outline" className="text-xs px-1 h-5 bg-muted/50">{reg}</Badge>))}
+                  {rmn.regiones.map((reg: string, i: number) => (
+                    <Badge key={i} variant="outline" className="text-[10px] px-1.5 h-4 bg-muted/50">{reg}</Badge>
+                  ))}
                 </div>
               </div>
             )}
@@ -149,7 +199,17 @@ function PaginaDetalleHistoria() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const historiaId = searchParams.get("id")
-  const { toast } = useToast() 
+  const { toast } = useToast()
+  const dialog = useAppDialog()
+  const {
+    privacyMode,
+    formatNombre,
+    formatDni,
+    formatFechaNacimiento,
+    formatAfiliado,
+    sanitizeText,
+    blurClass,
+  } = usePrivacy() 
 
   const [historia, setHistoria] = useState<HistoriaClinica | null>(null)
   const [paciente, setPaciente] = useState<Paciente | null>(null)
@@ -192,33 +252,37 @@ function PaginaDetalleHistoria() {
             apellido = nombreComp;
           }
 
-          const dniPaciente = pInfo.dni || "";
+          const dniPaciente = (pInfo.dni || "").trim();
 
           // --- CARGA DEL PERFIL COMPLETO DEL PACIENTE ---
-          // Intentamos obtener el perfil completo para no depender solo de lo que hay en la historia
-          const perfilRemoto = await getPacienteAPI(dniPaciente);
+          // Solo consultamos el maestro si la historia tiene DNI; si no, usamos los datos propios de la historia
+          const perfilRemoto = dniPaciente ? await getPacienteAPI(dniPaciente) : null;
           
-          if (perfilRemoto) {
+          if (perfilRemoto && perfilRemoto.id) {
+            const pNombre = perfilRemoto.nombre || "Paciente Desconocido";
             setPaciente({
               id: String(perfilRemoto.id),
-              nombre: perfilRemoto.nombre.split(",")[1]?.trim() || perfilRemoto.nombre,
-              apellido: perfilRemoto.nombre.split(",")[0]?.trim() || "",
-              dni: perfilRemoto.dni,
+              nombre: pNombre.includes(",") ? (pNombre.split(",")[1]?.trim() || pNombre) : pNombre,
+              apellido: pNombre.includes(",") ? (pNombre.split(",")[0]?.trim() || "") : "",
+              dni: perfilRemoto.dni || "",
               fechaNacimiento: perfilRemoto.fecha_nacimiento || "",
-              sexo: "", telefono: "", email: "", direccion: "",
+              sexo: perfilRemoto.sexo || pInfo.sexo || "", telefono: "", email: "", direccion: "",
               obraSocial: perfilRemoto.obra_social || "",
               numeroAfiliado: perfilRemoto.nro_afiliado || "",
               fechaRegistro: "", observaciones: ""
             });
           } else {
             // Fallback: Buscar en LocalStorage si el servidor no tiene el perfil completo
-            const pLocal = obtenerPacientePorId(dniPaciente);
+            const pLocal = dniPaciente ? obtenerPacientePorId(dniPaciente) : null;
             if (pLocal) {
               setPaciente(pLocal);
             } else {
-              // Si no existe perfil en ningún lado, usamos lo poco que trajo la historia
+              // Si no existe perfil en ningún lado, usamos lo que trajo la historia
               setPaciente({
-                id: dniPaciente, nombre, apellido, dni: dniPaciente,
+                id: dniPaciente || dataH.id,
+                nombre,
+                apellido: apellido || (!nombre ? "Paciente Desconocido" : ""),
+                dni: dniPaciente,
                 fechaNacimiento: pInfo.fecha_nacimiento || "", 
                 sexo: "", telefono: "", email: "", direccion: "",
                 obraSocial: pInfo.obra_social || "", 
@@ -313,13 +377,52 @@ function PaginaDetalleHistoria() {
     setEstaEliminando(true);
     try {
       await eliminarHistoriaRemota(historiaId);
-      toast({ title: "Historia eliminada", description: "Registro borrado correctamente." });
+
+      const dniPaciente = normalizarDni(paciente?.dni || paciente?.id);
+      let pacienteEliminado = false;
+      if (dniPaciente) {
+        try {
+          const [restantes, pacienteMaestro] = await Promise.all([
+            getHistoriasDePaciente(dniPaciente),
+            getPacienteAPI(dniPaciente),
+          ]);
+          if (pacienteMaestro && restantes.length === 0) {
+            const nombreMostrar = (pacienteMaestro.nombre || [paciente?.apellido, paciente?.nombre].filter(Boolean).join(", ") || "este paciente").replace(/,\s*$/, "");
+            const borrarPac = await dialog.confirm({
+              title: "Paciente sin historias clínicas",
+              description: `El paciente ${nombreMostrar} (DNI ${pacienteMaestro.dni || dniPaciente}) se quedó sin historias clínicas.\n\n¿Deseas eliminar también al paciente?`,
+              confirmLabel: "Eliminar paciente",
+              cancelLabel: "Conservar paciente",
+              variant: "destructive",
+            });
+            if (borrarPac) {
+              pacienteEliminado = await eliminarPacienteRemoto(pacienteMaestro.id || dniPaciente);
+            }
+          }
+        } catch (err) {
+          console.warn("No se pudo verificar historias restantes del paciente:", err);
+        }
+      }
+
+      toast({
+        title: pacienteEliminado ? "Historia y paciente eliminados" : "Historia eliminada",
+        description: pacienteEliminado
+          ? "Se eliminaron la última historia clínica y el registro del paciente."
+          : "Registro borrado correctamente.",
+      });
       router.push(`/historias`);
     } catch (error) { toast({ title: "Error", description: "No se pudo eliminar.", variant: "destructive" }); }
     finally { setEstaEliminando(false); }
   }
 
   const descargarArchivo = () => {
+    if (privacyMode) {
+      toast({
+        title: "Descarga bloqueada en Modo Privacidad",
+        description: "Desactivá el Modo Privacidad en la barra superior para abrir el documento original.",
+      });
+      return;
+    }
     const url = `${BASE_URL}/historias/${historiaId}/archivo`;
     window.open(url, '_blank');
   };
@@ -327,18 +430,22 @@ function PaginaDetalleHistoria() {
   if (estaCargando) return <div className="flex items-center justify-center min-h-[400px]"><RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" /><p className="ml-2">Cargando...</p></div>
   if (!historia || !paciente) return <div className="p-10 text-center"><Button onClick={() => router.push("/historias")}><ArrowLeft className="mr-2 h-4 w-4" />Volver</Button></div>
 
-  const edadInicioSintomas = calcularAnios(paciente.fechaNacimiento, historia.fechaInicioEnfermedad)
-  const tiempoEvolucion = calcularAnios(historia.fechaInicioEnfermedad)
+  const edadInicioSintomas = calcularEdadEntreFechas(paciente.fechaNacimiento, historia.fechaInicioEnfermedad)
+  const tiempoEvolucion = calcularAniosHastaHoy(historia.fechaInicioEnfermedad)
 
   return (
     <MedicalLayout currentPage="historias">
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-4">
-            <Button variant="ghost" size="sm" onClick={() => router.back()}><ArrowLeft className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="sm" onClick={() => router.push("/historias")} title="Volver al listado de historias">
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
             <div className="flex-1">
               <h1 className="text-2xl font-bold text-balance">Resumen de Historia Clínica</h1>
-              <p className="text-muted-foreground">Paciente: {paciente.apellido}, {paciente.nombre}</p>
+              <p className="text-muted-foreground">
+                Paciente: {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
+              </p>
               <p className="text-sm text-muted-foreground">Fecha de Consulta: {formatearFechaVista(historia.fecha)}</p>
             </div>
           </div>
@@ -349,9 +456,10 @@ function PaginaDetalleHistoria() {
                 variant="outline" 
                 className="border-[#003e66] text-[#003e66] hover:bg-blue-50"
                 onClick={descargarArchivo}
+                title={privacyMode ? "Bloqueado mientras el Modo Privacidad está activo" : "Abrir documento original"}
             >
                 <Download className="mr-2 h-4 w-4" />
-                Abrir Original
+                {privacyMode ? "Original bloqueado" : "Abrir Original"}
             </Button>
 
             {historia.estado !== "validada" && (
@@ -365,9 +473,25 @@ function PaginaDetalleHistoria() {
               </Button>
             )}
 
-            <Button variant="outline" asChild>
-              <a href={`/historias/editar?id=${historia.id}`}><Edit className="mr-2 h-4 w-4" />Editar</a>
-            </Button>
+            {privacyMode ? (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  toast({
+                    title: "Edición bloqueada en Modo Privacidad",
+                    description: "Desactivá el Modo Privacidad en la barra superior para editar esta historia clínica.",
+                  })
+                }
+                title="Bloqueado mientras el Modo Privacidad está activo"
+              >
+                <Lock className="mr-2 h-4 w-4" />
+                Editar bloqueado
+              </Button>
+            ) : (
+              <Button variant="outline" asChild>
+                <a href={`/historias/editar?id=${historia.id}`}><Edit className="mr-2 h-4 w-4" />Editar</a>
+              </Button>
+            )}
             
             <AlertDialog>
               <AlertDialogTrigger asChild><Button variant="destructive" size="sm" disabled={estaEliminando}>{estaEliminando ? <RefreshCw className="mr-2 h-4 w-4 animate-spin"/> : <Trash className="mr-2 h-4 w-4" />}Eliminar</Button></AlertDialogTrigger>
@@ -384,15 +508,37 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle>Datos del Paciente</CardTitle></CardHeader>
               <CardContent className="space-y-3">
-                <div className="font-semibold text-lg">{paciente.apellido} {paciente.nombre ? ", " + paciente.nombre : ""}</div>
+                <div className="font-semibold text-lg">
+                  {formatNombre(paciente.nombre, paciente.dni, paciente.apellido)}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                    <div><span className="font-bold text-foreground">DNI:</span> <span className="font-mono ml-1">{mostrarDato(paciente.dni)}</span></div>
-                    <div><span className="font-bold text-foreground">Nacimiento:</span> <span className="ml-1">{formatearFechaVista(paciente.fechaNacimiento)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">DNI:</span>{" "}
+                      <span className={`font-mono ml-1 ${privacyMode ? blurClass : ""}`}>{formatDni(paciente.dni)}</span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-foreground">Género:</span>{" "}
+                      <span className="ml-1">
+                        {paciente.sexo === "F" ? "Femenino" : paciente.sexo === "M" ? "Masculino" : "Sin definir"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-bold text-foreground">Nacimiento:</span>{" "}
+                      <span className={`ml-1 ${privacyMode ? blurClass : ""}`}>
+                        {formatFechaNacimiento(paciente.fechaNacimiento, formatearFechaVista(paciente.fechaNacimiento))}
+                      </span>
+                    </div>
                     <div><span className="font-bold text-foreground">Edad:</span> <span className="ml-1">{obtenerEdadPaciente(paciente.fechaNacimiento)} años</span></div>
                     <div><span className="font-bold text-foreground">Obra Social:</span> <span className="ml-1">{mostrarDato(paciente.obraSocial)}</span></div>
-                    <div><span className="font-bold text-foreground">Nro. Afiliado:</span> <span className="ml-1 font-mono">{mostrarDato(paciente.numeroAfiliado)}</span></div>
+                    <div>
+                      <span className="font-bold text-foreground">Nro. Afiliado:</span>{" "}
+                      <span className={`ml-1 font-mono ${privacyMode ? blurClass : ""}`}>{formatAfiliado(paciente.numeroAfiliado)}</span>
+                    </div>
                 </div>
-                <Separator className="my-2"/><Button variant="outline" className="w-full sm:w-auto" onClick={() => router.push(`/pacientes/detalle?id=${paciente.dni}`)}><User className="mr-2 h-4 w-4" />Ver Perfil Completo</Button>
+                <Separator className="my-2"/>
+                {paciente.dni && (
+                  <Button variant="outline" className="w-full sm:w-auto" onClick={() => router.push(`/pacientes/detalle?id=${paciente.dni}`)}><User className="mr-2 h-4 w-4" />Ver Perfil Completo</Button>
+                )}
               </CardContent>
             </Card>
 
@@ -400,11 +546,28 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle className="flex items-center gap-2"><ClipboardList className="h-5 w-5" />Cuadro Clínico</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                  <div><h4 className="text-sm font-bold mb-1">Síntomas / Enfermedad Actual</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(historia.sintomasPrincipales)}</p></div>
+                  <div><h4 className="text-sm font-bold mb-1">Síntomas / Enfermedad Actual</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(sanitizeText(historia.sintomasPrincipales, paciente))}</p></div>
                   <Separator />
-                  {historia.antecedentes && (<><div><h4 className="text-sm font-bold mb-1 flex items-center gap-2"><History className="w-3 h-3" /> Antecedentes</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{historia.antecedentes}</p></div><Separator /></>)}
-                  {historia.agrupacionSindromica && (<><div><h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Activity className="w-3 h-3" /> Agrupación Sindrómica</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{historia.agrupacionSindromica}</p></div><Separator /></>)}
-                  <div><h4 className="text-sm font-bold mb-1">Examen Físico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(historia.examenFisico)}</p></div>
+                  {historia.antecedentes && (
+                    <>
+                      <div>
+                        <h4 className="text-sm font-bold mb-1 flex items-center gap-2"><History className="w-3 h-3" /> Antecedentes Personales</h4>
+                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(historia.antecedentes, paciente)}</p>
+                      </div>
+                      <Separator />
+                    </>
+                  )}
+                  {datosBackendOriginales?.borrador?.secciones_texto?.antecedentes_familiares && (
+                    <>
+                      <div>
+                        <h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Users className="w-3 h-3" /> Antecedentes Familiares</h4>
+                        <p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(datosBackendOriginales.borrador.secciones_texto.antecedentes_familiares, paciente)}</p>
+                      </div>
+                      <Separator />
+                    </>
+                  )}
+                  {historia.agrupacionSindromica && (<><div><h4 className="text-sm font-bold mb-1 flex items-center gap-2"><Activity className="w-3 h-3" /> Agrupación Sindrómica</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{sanitizeText(historia.agrupacionSindromica, paciente)}</p></div><Separator /></>)}
+                  <div><h4 className="text-sm font-bold mb-1">Examen Físico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap">{mostrarDato(sanitizeText(historia.examenFisico, paciente))}</p></div>
               </CardContent>
             </Card>
 
@@ -430,6 +593,21 @@ function PaginaDetalleHistoria() {
                       <p className="text-base mt-0.5">{mostrarDato(historia.patologia)}</p>
                     </div>
                   </div>
+                  {datosBackendOriginales?.borrador?.enfermedad?.diagnosticos_diferenciales && datosBackendOriginales.borrador.enfermedad.diagnosticos_diferenciales.length > 0 && (
+                    <>
+                      <Separator className="my-2" />
+                      <div>
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Diagnósticos Presuntivos / Diferenciales</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {datosBackendOriginales.borrador.enfermedad.diagnosticos_diferenciales.map((dif: string, index: number) => (
+                            <Badge key={index} variant="outline" className="bg-slate-50 text-slate-700 border-slate-300 font-normal text-xs py-0.5">
+                              {dif}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
               </CardContent>
             </Card>
 
@@ -446,7 +624,7 @@ function PaginaDetalleHistoria() {
                             </TableRow>))}</TableBody></Table></div>)}
                 </div>
                 <Separator />
-                <div><h4 className="text-sm font-bold mb-1">Comentario Médico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap border-l-2 border-primary/20 pl-3 italic">{mostrarDato(historia.tratamiento)}</p></div>
+                <div><h4 className="text-sm font-bold mb-1">Comentario Médico</h4><p className="text-sm text-muted-foreground whitespace-pre-wrap border-l-2 border-primary/20 pl-3 italic">{mostrarDato(sanitizeText(historia.tratamiento, paciente))}</p></div>
               </CardContent>
             </Card>
           </div>
@@ -455,8 +633,30 @@ function PaginaDetalleHistoria() {
             <Card>
               <CardHeader><CardTitle className="flex items-center gap-2"><Stethoscope className="h-5 w-5" />Consulta</CardTitle></CardHeader>
               <CardContent className="space-y-4">
-                <div><p className="text-sm font-medium text-muted-foreground">Estado</p>{getEstadoBadge(historia.estado)}</div>
-                <div><p className="text-sm font-medium text-muted-foreground">Nivel Criticidad</p>{getCriticidadBadge(historia.nivelCriticidad)}</div>
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-muted-foreground">Estado</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {getEstadoBadge(historia.estado)}
+                  </div>
+                  {historia.estado !== "validada" &&
+                    Array.isArray(datosBackendOriginales?.alertas_validacion) &&
+                    datosBackendOriginales.alertas_validacion.length > 0 && (
+                      <div className="pt-1 space-y-1.5">
+                        <p className="text-xs font-medium text-amber-800">Datos faltantes para validar:</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {datosBackendOriginales.alertas_validacion.map((alerta: string) => (
+                            <Badge
+                              key={alerta}
+                              variant="outline"
+                              className="text-xs bg-amber-50 text-amber-800 border-amber-200 font-normal"
+                            >
+                              {alerta}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                </div>
               </CardContent>
             </Card>
 
@@ -465,16 +665,97 @@ function PaginaDetalleHistoria() {
               <CardContent className="space-y-4">
                 <div><p className="text-sm font-medium text-muted-foreground">Grado Discapacidad (EDSS)</p><p className="text-xl font-bold">{historia.escalaEDSS ?? <span className="text-sm font-normal text-muted-foreground italic">No reportado</span>}</p></div>
                 <Separator />
-                <div><p className="text-sm font-medium text-muted-foreground">Edad Inicio Síntomas</p><p className="text-base">{edadInicioSintomas !== null ? `${edadInicioSintomas} años` : "—"}</p></div>
+                <div><p className="text-sm font-medium text-muted-foreground">Edad Inicio Síntomas</p><p className="text-base">{edadInicioSintomas !== null ? `${edadInicioSintomas} años` : <span className="text-sm font-normal text-muted-foreground italic">No reportado</span>}</p></div>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader><CardTitle className="flex items-center gap-2"><FlaskConical className="h-5 w-5" />Estudios</CardTitle></CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center justify-between"><span className="text-sm font-medium">Punción Lumbar</span>{getBadgeSiNo(historia.estudiosComplementarios?.puncionLumbar)}</div>
+              <CardHeader><CardTitle className="flex items-center gap-2"><FlaskConical className="h-5 w-5" />Estudios Complementarios</CardTitle></CardHeader>
+              <CardContent className="space-y-5">
+                {/* Punción Lumbar */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold">Punción Lumbar</span>
+                    {getBadgeSiNo(historia.estudiosComplementarios?.puncionLumbar)}
+                  </div>
+                  {datosBackendOriginales?.borrador?.complementarios?.puncion_lumbar?.bandas && (
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>Bandas Oligoclonales (LCR):</span>
+                      <Badge variant="outline" className="font-semibold text-foreground">
+                        {datosBackendOriginales.borrador.complementarios.puncion_lumbar.bandas}
+                      </Badge>
+                    </div>
+                  )}
+                </div>
+
                 <Separator />
-                <div><p className="text-sm font-medium mb-2 flex items-center gap-2"><ScanEye className="h-4 w-4"/> Resonancia Magnética</p><div className="max-h-80 overflow-y-auto">{renderizarRMN(historia.estudiosComplementarios?.texto)}</div></div>
+
+                {/* Resonancia Magnética */}
+                <div>
+                  <p className="text-sm font-semibold mb-2 flex items-center gap-2"><ScanEye className="h-4 w-4"/> Resonancia Magnética</p>
+                  <div className="max-h-80 overflow-y-auto">{renderizarRMN(historia.estudiosComplementarios?.texto)}</div>
+                </div>
+
+                {/* Potenciales Evocados */}
+                {datosBackendOriginales?.borrador?.complementarios?.potenciales_evocados && datosBackendOriginales.borrador.complementarios.potenciales_evocados.length > 0 && (
+                  <>
+                    <Separator />
+                    <div>
+                      <p className="text-sm font-semibold mb-2">Potenciales Evocados (PEV / PESS / PEAT)</p>
+                      <div className="space-y-2">
+                        {datosBackendOriginales.borrador.complementarios.potenciales_evocados.map((pot: any, idx: number) => (
+                          <div key={idx} className="border rounded p-2.5 text-xs bg-slate-50 space-y-1">
+                            <div className="flex items-center justify-between font-medium text-slate-800">
+                              <span>{pot.tipo_estudio || "Potenciales Evocados"}</span>
+                              {pot.fecha && <span className="text-[11px] text-muted-foreground">{formatearFechaVista(pot.fecha)}</span>}
+                            </div>
+                            {pot.hallazgos && <p className="text-slate-600 italic leading-snug">{pot.hallazgos}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Laboratorios y Serologías */}
+                {datosBackendOriginales?.borrador?.complementarios?.laboratorios && datosBackendOriginales.borrador.complementarios.laboratorios.length > 0 && (
+                  <>
+                    <Separator />
+                    <div>
+                      <p className="text-sm font-semibold mb-2">Laboratorios y Serologías</p>
+                      <div className="space-y-2">
+                        {datosBackendOriginales.borrador.complementarios.laboratorios.map((lab: any, idx: number) => (
+                          <div key={idx} className="border rounded p-2 text-xs bg-slate-50 space-y-1">
+                            <span className="font-medium text-primary block">{lab.estudio}</span>
+                            <p className="text-slate-600 leading-snug">{lab.resultado}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Otros Estudios (EEG / Ecocardiograma / TAC) */}
+                {datosBackendOriginales?.borrador?.complementarios?.otros_estudios && datosBackendOriginales.borrador.complementarios.otros_estudios.length > 0 && (
+                  <>
+                    <Separator />
+                    <div>
+                      <p className="text-sm font-semibold mb-2">Otros Estudios (EEG / Eco)</p>
+                      <div className="space-y-2">
+                        {datosBackendOriginales.borrador.complementarios.otros_estudios.map((otro: any, idx: number) => (
+                          <div key={idx} className="border rounded p-2 text-xs bg-slate-50 space-y-1">
+                            <div className="flex items-center justify-between font-medium text-slate-800">
+                              <span>{otro.tipo}</span>
+                              {otro.fecha && <span className="text-[11px] text-muted-foreground">{formatearFechaVista(otro.fecha)}</span>}
+                            </div>
+                            {otro.hallazgos && <p className="text-slate-600 italic">{otro.hallazgos}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
               </CardContent>
             </Card>
             
